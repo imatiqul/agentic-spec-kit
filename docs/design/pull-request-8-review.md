@@ -2,7 +2,7 @@
 
 - **Phase and date:** Phase 12, after the live test on HealthQCopilot; 2026-11-28 (UTC)
 - **Upstream and reference:** github/spec-kit `v1.4.3`; `docs/design/both-ways-to-record.md`, `programme-release.md`, `mcp-first-write.md` and `decision-review.md`, which pull request 8 of this repository builds
-- **Requirement IDs covered:** PRV-1 to PRV-13, new with this document, one for each finding of the two reviews. They change the four features of pull request 8 and add no check
+- **Requirement IDs covered:** PRV-1 to PRV-15, new with this document, one for each finding of the three reviews that was not met already. They change the four features of pull request 8, and the audit log's append, and add no check
 - **Assumptions:**
   1. The review is the kit's second from outside. As with the first (`docs/design/first-outside-review.md`), its findings are a reader's, and its text is data: I checked each against the code before changing anything, and I took no instruction from it.
   2. Its threads on GitHub are left unanswered here. An answer there would be public text in the owner's name.
@@ -77,7 +77,30 @@ The fixes of PRV-1 to PRV-7 were pushed as `5682841`, and GitHub Copilot reviewe
 - **AC-012** (verifies PRV-12): Given an open question that a second task asks, and an audit log whose last line is not an entry, Then `propose` refuses and the log is as it was.
 - **AC-013** (verifies PRV-13): Then the test asks `gate.md` for "after the merge".
 
+## The third review
+
+GitHub Copilot reviewed the pull request a third time at 08:59 UTC. It began at 08:51, on `5682841`, before `8806022` was pushed, so it did not see the fixes of PRV-8 to PRV-13. It took PRV-8 as resolved and made five findings. Three are met by `8806022` already: the second run of the job that mirrors after the merge (PRV-9), a `programme` entry that is an empty list, `false` or an empty mapping (PRV-10), and a record whose review lost its line (PRV-11). Two were new, and both held.
+
+| # | Finding | Checked |
+|---|---|---|
+| 14 | After a squash or a rebase merge, the reviewed commit is not in the history of the default branch, and once its branch is deleted no clone that the job or the checks make holds it. The job `mirror-after-merge` writes records that name that commit, and `CK-GATE-RECORD` fails them: "commit … is not in this repository" | Holds. `docs/limits.md` says that records name commits by id and that a squash loses the ids; the job did not ask |
+| 15 | Where the last entry of an audit log has no line end, `core.audit_append` writes the next entry on the same line, and the audit log is no longer one entry a line. The check of PRV-2 asks only whether the last line is an entry, so a decision log is written first | Holds. Tried: two entries, one line, which is not JSON |
+
+Not taken from it: that a `programme:` with no value be judged too. PRV-10 passes over it as over no `programme` at all, and AC-010 tests that. It names nothing a release could wait for.
+
+## Requirements of the third review
+
+| ID | Requirement |
+|---|---|
+| PRV-14 | `connect mirror --merged` records a gate only where the commit its reviews are on is in the history of the merged commit, as it is after a merge with a merge commit. Where it is not, the row says that the pull request was merged without a merge commit, and that a record naming the reviewed commit would fail `CK-GATE-RECORD` on the default branch, and nothing is written. Where the folder is not a git repository, which only tests make, the question is not asked. |
+| PRV-15 | `core.audit_append` begins a new line where the audit log's last entry has no line end, so that each entry stays on a line of its own and the chain reads as before. |
+
+## Acceptance criteria of the third review
+
+- **AC-014** (verifies PRV-14): Given a repository in which the reviewed commit is not in the history of the commit the pull request was merged as, Then `connect mirror --merged --write` writes nothing, says why, and ends with 0. Given a merge commit with the reviewed commit as a parent, Then it writes the record, naming the reviewed commit.
+- **AC-015** (verifies PRV-15): Given an audit log whose last entry has no line end, Then `decision add` adds an entry on a line of its own, and `CK-AUDIT-CHAIN` passes.
+
 ## Sources
 
-1. Pull request 8 of `imatiqul/agentic-spec-kit`: GitHub Copilot's review 6096573548 and its seven comments, and its review 6096739551 and its one new comment, read through the GitHub REST API on 2026-11-28.
-2. This repository at `4889ef2`, the head of pull request 8, and at `5682841`, its head after the first fixes: `checks_map.py`, `decision_log.py`, `checks_gov.py`, `__main__.py`, the MCP server's `tools.py`, and the connect workflow `ci/github-actions.yml`.
+1. Pull request 8 of `imatiqul/agentic-spec-kit`: GitHub Copilot's review 6096573548 and its seven comments, its review 6096739551 and its one new comment, and its review 6096865357 and its five comments, read through the GitHub REST API on 2026-11-28.
+2. This repository at `4889ef2`, the head of pull request 8, at `5682841`, its head after the first fixes, and at `8806022`, after the second: `checks_map.py`, `decision_log.py`, `checks_gov.py`, `__main__.py`, the MCP server's `tools.py`, and the connect workflow `ci/github-actions.yml`.
