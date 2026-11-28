@@ -832,7 +832,9 @@ def test_AC_018_each_revision_with_a_handshake_gets_results_of_its_own_form(samp
         listed = client.ask("tools/list")["result"]
         assert set(listed) == {"tools"}
         for tool in listed["tools"]:
-            assert set(tool) == ({"name", "description", "inputSchema"} if revision == "2024-11-05" else {"name", "description", "inputSchema", "annotations"})
+            # annotations since 2025-03-26; a tool's own `title` since 2025-06-18 (docs/design/mcp-tool-hints.md, HNT-1)
+            assert set(tool) == {"name", "description", "inputSchema"} | ({"annotations"} if revision != "2024-11-05" else set()) \
+                | ({"title"} if revision in ("2025-11-25", "2025-06-18") else set())
         called = client.ask("tools/call", {"name": "specs_list"})["result"]
         assert set(called) == {"content", "isError"} and called["isError"] is False
 

@@ -7,7 +7,7 @@
   1. The Phase 12 report lists, as decision 5 that is the owner's to change: "The MCP server only reads. A tool that adds a question to a decision log would be the first that writes, and needs a spec of its own." On 2026-11-28 the owner said to build it. This is that spec.
   2. The tool adds a question the way a question left at a hand-off is added (DEC-18): as a proposal, through `decision_log.propose`. A proposal decides nothing. What counts is the approval of G5 with the log in its evidence, as `docs/design/decision-log.md` says.
   3. A coding agent that has the server can usually write files in the same checkout. The tool gives it a way that keeps the log's form and adds a line to the audit log; it gives it no power it did not have.
-- **Unverified:** no MCP client such as Claude Code, GitHub Copilot or Cursor has called the tool. The tool hints and their defaults are taken from the official `mcp` package for Python, 2.3.0 (`mcp.types.ToolAnnotations`, read on 2026-11-28), and not from the specification's pages
+- **Unverified:** no MCP client such as Claude Code, GitHub Copilot or Cursor has called the tool. The tool hints and their defaults were taken from the official `mcp` package for Python, 2.3.0 (`mcp.types.ToolAnnotations`, read on 2026-11-28). The specification's schema for revision 2026-07-28, read the same day, agrees on every default; `docs/design/mcp-tool-hints.md` (HNT-1 to HNT-5) settles the hints of every tool, and HNT-4 makes `destructiveHint: false` hold for this one
 
 ## Why
 
