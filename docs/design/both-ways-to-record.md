@@ -1,12 +1,13 @@
 # Both ways to record a gate where approvals are dismissed on a push
 
-- **Phase and date:** Phase 12, after the live test on HealthQCopilot; 2026-11-28 (UTC)
+- **Phase and date:** Phase 12, after the live test on HealthQCopilot; 2026-11-28 (UTC). Assumptions 2 and 4 and the sources brought up to date the same day, once GitHub's REST reference for the two requests had been read
 - **Upstream and reference:** github/spec-kit `v1.4.3`; `docs/design/first-gate-on-github.md`, open question 1
 - **Requirement IDs covered:** BWR-1 to BWR-8, new with this document. They answer open question 1 of `first-gate-on-github.md`. No rule about who approves changes: either way needs an approving review by a person who holds the role, whose text carries the gate's line for the evidence as it stands
 - **Assumptions:**
   1. On 2026-11-28 the owner answered open question 1: "both can be accepted".
-  2. GitHub lists the reviews of a pull request in the order they were submitted, as it did for pull request 87 of the reference repository on 2026-11-28 (source 2), and the file adapter keeps the order its file has. The kit takes "later" from that order.
+  2. GitHub lists the reviews of a pull request in the order they were submitted. Its REST reference says the list "returns in chronological order" (source 3), and it did so for pull request 87 of the reference repository on 2026-11-28 (source 2). The file adapter keeps the order its file has. The kit takes "later" from that order. The reference does not say which states the list holds: that a dismissed review stays in it, with the state `DISMISSED`, rests on GitHub's answer for pull request 87.
   3. A run of `agentic-checks` that a person's merge caused starts the connect workflow; one whose actor is the workflow's own bot does not (`first-gate-on-github.md`, row 2). The job of BWR-6 runs after a push to the default branch, which a person's merge causes.
+  4. For a commit on the default branch, GitHub's request for the pull requests of a commit lists the merged pull request that brought the commit in; for a commit elsewhere it lists merged and open ones (source 3). A merge commit on the default branch is brought in by the pull request merged as it, as pull requests 87 and 88 showed (source 2). `connect mirror --merged` takes that one. Both lists come 30 to a page unless asked otherwise, and at most 100; the GitHub adapter asks `gh api --paginate`, which joined the pages into one list in order (source 4).
 - **Unverified:** nothing here has run on GitHub. The job that mirrors after the merge, the pull request it opens, and a second approval that the checks accept are tried only on the file adapter's stand-in and on GitHub's answers written by hand
 
 ## Why
@@ -54,4 +55,6 @@ On 2026-11-27 the reference repository passed its first gate on GitHub. Its rule
 ## Sources
 
 1. `docs/design/first-gate-on-github.md` of this repository: what happened on the reference repository on 2026-11-27, and open question 1.
-2. GitHub's answers on the reference repository, `imatiqul/azure-ai-cloud-healthcare`, asked on 2026-11-28: `repos/<repo>/pulls/87/reviews` listed its four reviews in the order of their `submitted_at`, the dismissed one third; `repos/<repo>/commits/96864d2/pulls` listed pull request 88, whose `merge_commit_sha` is that commit and whose head is `04c485f`; `repos/<repo>/commits/483332d/pulls` listed pull request 87 in the same way. GitHub's REST pages for these two requests were not read.
+2. GitHub's answers on the reference repository, `imatiqul/azure-ai-cloud-healthcare`, asked on 2026-11-28: `repos/<repo>/pulls/87/reviews` listed its four reviews in the order of their `submitted_at`, the dismissed one third; `repos/<repo>/commits/96864d2/pulls` listed pull request 88, whose `merge_commit_sha` is that commit and whose head is `04c485f`; `repos/<repo>/commits/483332d/pulls` listed pull request 87 in the same way.
+3. GitHub's REST API reference, read on 2026-11-28, where the pages name API version 2026-03-10 as the latest: "List reviews for a pull request" (https://docs.github.com/en/rest/pulls/reviews) and "List pull requests associated with a commit" (https://docs.github.com/en/rest/commits/commits).
+4. `gh` 2.89.0, asked on 2026-11-28 for the reviews of this repository's pull request 8 five to a page: `gh api --paginate "repos/imatiqul/agentic-spec-kit/pulls/8/reviews?per_page=5"` printed one JSON list of its 16 reviews, in the order of their ids and of their `submitted_at`.
