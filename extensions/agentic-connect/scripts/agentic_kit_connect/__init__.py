@@ -165,7 +165,7 @@ def cmd_connect(args) -> int:
         elif not change:
             print("--change pull/<n> is required, or --merged <commit> after the merge", file=sys.stderr)
             return 2
-        rows = pipeline.mirror(ctx, change, args.commit, write=args.write)
+        rows = pipeline.mirror(ctx, change, args.commit, write=args.write, merged=args.merged)
         if args.json:
             print(json.dumps(rows, indent=2))
         for r in rows:

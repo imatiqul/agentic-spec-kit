@@ -19,6 +19,7 @@ import yaml
 
 import test_both_ways_to_record as tbw
 import test_changeset as tcs
+import test_connect as tc
 import test_decision_log as tdl
 import test_decision_review as tdr
 import test_mcp as tm
@@ -340,3 +341,62 @@ def test_AC_013_each_of_the_four_documents_says_after_the_merge():
         assert "both-ways-to-record.md" in text or rel.endswith("gate.md"), rel
     source = (tbw.ROOT / "tests" / "test_both_ways_to_record.py").read_text(encoding="utf-8")
     assert 'assert "after the merge" in text and ("both-ways-to-record.md" in text or rel.endswith("gate.md")), rel' in source
+
+
+# ── the third review: PRV-14 and PRV-15 ─────────────────────────────────────────
+
+def history(root, merge):
+    """The sample as a git repository: a base, the reviewed commit on a branch of its own, and on `main` either a
+    squash of it, which is not its child, or a merge commit with it as a parent. Gives (reviewed, merged)."""
+    def git(*words):
+        done = subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                               "-c", "core.autocrlf=false", *words], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+    git("init", "-q")
+    git("symbolic-ref", "HEAD", "refs/heads/main")
+    git("add", "-A")
+    git("commit", "-qm", "the base")
+    git("switch", "-qc", "feature")
+    (root / "notes.txt").write_text("a change that was reviewed\n", encoding="utf-8", newline="\n")
+    git("add", "notes.txt")
+    git("commit", "-qm", "the reviewed change")
+    reviewed = git("rev-parse", "HEAD")
+    git("switch", "-q", "main")
+    if merge:
+        git("merge", "-q", "--no-ff", "-m", "a merge commit", "feature")
+    else:
+        (root / "notes.txt").write_text("a change that was reviewed\n", encoding="utf-8", newline="\n")
+        git("add", "notes.txt")
+        git("commit", "-qm", "the reviewed change, squashed")
+    return reviewed, git("rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("merge", [False, True])
+def test_AC_014_mirroring_after_a_merge_records_only_where_the_reviewed_commit_is_in_the_merged_history(tmp_path, merge):
+    root = tbw.sample(tmp_path, "merged" if merge else "squashed")
+    digest = tc._open_g6(root)
+    reviewed, merged = history(root, merge)
+    tcs.stand_in(root, lambda held: held["changes"]["pull/1"].update(state="merged", merge_commit=merged))
+    tc._review(root, id="95", reviewer="bob", state="APPROVED", body=core.approval_line("G6", "approve", digest), commit=reviewed)
+    code, out = tc.cli(root, "connect", "mirror", "--merged", merged, "--write")
+    assert code == 0 and "merged pull/1" in out, out
+    if merge:
+        assert f"{selftest.SPEC} G6: approve - recorded" in out, out
+        assert yaml.safe_load(tbw.g6(root).read_text(encoding="utf-8"))["commit"] == reviewed
+    else:
+        assert f"{selftest.SPEC} G6: approve - not recorded: pull/1 was merged as {merged[:12]} without a merge commit" in out, out
+        assert "would fail CK-GATE-RECORD on the default branch" in out and not tbw.g6(root).exists(), out
+
+
+def test_AC_015_an_entry_is_added_on_a_line_of_its_own_after_a_last_entry_with_no_line_end(tmp_path):
+    root = tdl.lite(tmp_path)
+    assert tdl.kit(root, "decision", "add", "--spec", tdl.SPEC, "--title", tdl.QUESTION, "--by", demo.PERSON)[0] == 0
+    audit = root / tdl.AUDIT
+    lines = audit.read_text(encoding="utf-8").splitlines()
+    audit.write_text("\n".join(lines), encoding="utf-8", newline="")   # the last entry without its line end
+    code, text = tdl.kit(root, "decision", "add", "--spec", tdl.SPEC, "--title", "Is a name of spaces greeted?", "--by", demo.PERSON)
+    assert code == 0, text
+    after = audit.read_text(encoding="utf-8")
+    assert after.endswith("\n") and len(after.splitlines()) == len(lines) + 1 and all(json.loads(line) for line in after.splitlines())
+    assert core.run_check("CK-AUDIT-CHAIN", tdl.ctx(root)).ok

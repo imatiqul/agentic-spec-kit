@@ -60,7 +60,22 @@ def merged_change(ctx: Context, commit: str) -> str | None:
     return None
 
 
-def mirror(ctx: Context, change: str, commit: str | None, write: bool = False) -> list[dict]:
+def in_history(ctx: Context, commit: str, merged: str) -> bool | None:
+    """Is `commit` in the history of `merged`, as a commit merged with a merge commit is? None where the folder is no git
+    repository, so git cannot say; that is so in tests only (PRV-14). A commit this clone does not hold is not."""
+    import subprocess
+    root = str(ctx.src.root)
+    try:
+        inside = subprocess.run(["git", "-C", root, "rev-parse", "--git-dir"], capture_output=True)
+        if inside.returncode != 0:
+            return None
+        done = subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", commit, merged], capture_output=True)
+    except OSError:
+        return None
+    return done.returncode == 0
+
+
+def mirror(ctx: Context, change: str, commit: str | None, write: bool = False, merged: str | None = None) -> list[dict]:
     """Find reviews on `change` that carry an approval line for the current evidence of a gate, and mirror them.
 
     A gate is mirrored only when every role it needs is covered by an approving review from a person who holds that
@@ -71,7 +86,9 @@ def mirror(ctx: Context, change: str, commit: str | None, write: bool = False) -
       them out of a review (REV-8);
     - a reviewer who also wrote the change, in a project that forbids the single-approver exception. Where the project
       allows it, the record carries the exception, as CK-APPROVER asks (REV-9);
-    - with no `commit` given, reviews that carry the line on more than one commit: a record names one (BWR-5).
+    - with no `commit` given, reviews that carry the line on more than one commit: a record names one (BWR-5);
+    - with `merged`, the commit the pull request was merged as: a reviewed commit that is not in its history, as after
+      a squash or a rebase. A record names that commit, and the checks of the default branch could not find it (PRV-14).
     """
     from agentic_kit.__main__ import _evidence_files, cmd_record, stated_reviews
     adapter = adapters.enforcement(ctx)
@@ -104,6 +121,10 @@ def mirror(ctx: Context, change: str, commit: str | None, write: bool = False) -
                 pass
             elif not commit and (len(on) != 1 or not on[0]):
                 row["note"] = f"the reviews that carry the line are not on one commit ({', '.join(c[:12] or 'none' for c in on)}), and a record names one"
+            elif merged and in_history(ctx, commit or on[0], merged) is False:
+                row["note"] = (f"{change} was merged as {merged[:12]} without a merge commit, so the commit its reviews are on, "
+                               f"{(commit or on[0])[:12]}, is not in the history of the default branch, and a record naming it would fail "
+                               "CK-GATE-RECORD on the default branch. Merge with a merge commit, or record by hand where that commit can be read")
             elif decision == "approve-with-conditions":
                 row["note"] = f"the review approves with conditions, which are the reviewer's to state: a person records it, with {by_hand} and one --condition for each"
             elif wrote and not exception_allowed:
