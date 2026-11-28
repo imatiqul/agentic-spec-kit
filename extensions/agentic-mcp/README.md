@@ -95,7 +95,7 @@ Each tool describes itself with the hints of the MCP specification, revision 202
 | Tool | `readOnlyHint` | `openWorldHint` | `destructiveHint`, `idempotentHint` |
 |---|---|---|---|
 | `specs_list`, `gate_status`, `spec_read`, `decisions_list`, `search`, `context_pack`, `why` | true | false: they read the project's own files and its git | not sent: they mean something only for a tool that writes |
-| `checks_run`, `changeset_get` | true | true where `kit.yml` names an enforcement adapter other than `file`, since GitHub's asks GitHub through `gh`, and where `kit.yml` cannot be read when the server starts; false with the file adapter. A server that started with the file adapter refuses their calls once `kit.yml` names another adapter, until it is started again (PNR-2) | not sent |
+| `checks_run`, `changeset_get` | true | true where `kit.yml` names an enforcement adapter other than `file`, since GitHub's asks GitHub through `gh`, and where `kit.yml` cannot be read when the server starts; false with the file adapter. A server that started with the file adapter refuses their calls once `kit.yml` names another adapter, until it is started again (PNR-2), and it holds the kit to the file adapter for as long as it runs, so that a call that crosses a change of `kit.yml` asks nothing beyond the project either (PNR-4); its line on standard error says so | not sent |
 | `decision_add` | false | false | false: it only adds (see above); true: a second call with the same arguments writes nothing |
 
 Every tool also has a title for people, such as "List the specs": beside its name from revision 2025-06-18 on, and in its annotations from 2025-03-26 on. Revision 2024-11-05 has neither.

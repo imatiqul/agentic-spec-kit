@@ -2,9 +2,11 @@
 
 Each test is named after the acceptance criterion it proves. The MCP server is started as a client starts it and spoken to
 line by line, with the helpers of tests/test_mcp.py and the project of tests/test_mcp_first_write.py; the GitHub adapter is
-given what `gh` prints through a stand-in for the process it starts.
+given what `gh` prints through a stand-in for the process it starts. PNR-4 is the review of pull request 10, which carries
+the first three.
 Run: python -m pytest tests/test_pull_request_9_review.py -q
 """
+import json
 import types
 from pathlib import Path
 
@@ -14,7 +16,7 @@ import yaml
 import test_mcp as tm
 import test_mcp_first_write as fw
 import test_mcp_tool_hints as th
-from agentic_kit import adapters
+from agentic_kit import adapters, selftest
 from agentic_kit.core import KitError
 from agentic_kit_mcp import tools
 
@@ -94,3 +96,42 @@ def test_AC_003_the_adapter_joins_lists_that_gh_prints_one_after_another(monkeyp
     spec = (ROOT / "docs" / "design" / "both-ways-to-record.md").read_text(encoding="utf-8")
     for words in ("2.89.0", "--slurp", "one after another", "PNR-3"):
         assert words in spec, words
+
+
+# ── PNR-4: a server that says closed holds the kit to the file adapter ──────────
+
+def test_AC_004_the_hold_keeps_a_call_closed_when_kit_yml_changes_after_the_guard(tmp_path, monkeypatch):
+    root = th.with_adapter(fw.project(tmp_path / "project"), "file")
+    monkeypatch.setenv(adapters.HOLD, "file")  # as the server sets it, when it starts saying closed
+    built = {tool.name: tool for tool in tools.build(root, tm.LOADED, writes=(), remote=False)}
+    th.with_adapter(root, "github")                                # kit.yml changes after the server started ...
+    monkeypatch.setattr(tools, "reaches_out", lambda project: False)  # ... and PNR-2's guard still finds file: the race
+    started, run = [], adapters.subprocess.run
+    def watched(command, *args, **kwargs):
+        if command and command[0] == "gh":
+            started.append(command)
+        return run(command, *args, **kwargs)
+    monkeypatch.setattr(adapters.subprocess, "run", watched)
+
+    text = built["checks_run"].run({"ids": ["CK-APPROVER"]})
+    report = json.loads(text[: -len(tools.NOTICE)] if text.endswith(tools.NOTICE) else text)
+    row = next(row for row in report["results"] if row["check"] == "CK-APPROVER")
+    assert row["ok"] is False and "held to the file enforcement adapter" in str(row["not_run"]), row  # not run, and why
+    page = built["changeset_get"].run({"spec": fw.NOTES})
+    assert "held to the file enforcement adapter" in page, page[-1500:]
+    assert started == [], "gh was started"
+
+    with pytest.raises(KitError) as refused:
+        adapters.enforcement(selftest.context(root))
+    assert "held to the file enforcement adapter" in str(refused.value)
+    th.with_adapter(root, "file")
+    assert isinstance(adapters.enforcement(selftest.context(root)), adapters.FileAdapter)
+
+    monkeypatch.delenv(adapters.HOLD)
+    for adapter, holds in (("file", True), ("github", False)):
+        th.with_adapter(root, adapter)
+        with tm.server(root) as client:
+            client.open()
+            client.close()
+            said = client.said()
+        assert ("with the enforcement adapter held to file," in said) is holds, (adapter, said)

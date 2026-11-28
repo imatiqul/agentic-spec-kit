@@ -437,9 +437,18 @@ class GitHubAdapter:
         return None if self._rules_unknown(rules) or prot is None else False
 
 
+#: The environment variable that holds the kit's process to one enforcement adapter (PNR-4). The MCP server sets it to `file`
+#: when it starts saying that its tools reach nothing beyond the project, so that no later change of kit.yml can make them.
+HOLD = "AGENTIC_ENFORCEMENT_HELD"
+
+
 def enforcement(ctx: Context):
     cfg = ctx.kit().get("enforcement") or {}
     name = cfg.get("adapter")
+    held = os.environ.get(HOLD)
+    if held and name != held:
+        raise KitError(f"this process is held to the {held} enforcement adapter, as the MCP server that runs it said when it started, "
+                       f"and kit.yml now names {name!r}: nothing beyond the project is asked. Start the server again")
     if name == "file":
         return FileAdapter(ctx.src)
     if name == "github":

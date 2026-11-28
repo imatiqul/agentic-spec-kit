@@ -472,13 +472,15 @@ def held(run: Callable) -> Callable:
     return checked
 
 
-def build(root: Path, loaded: list[str], log: Callable[[str], None] = lambda line: None, writes: tuple[str, ...] = ()) -> list[Tool]:
+def build(root: Path, loaded: list[str], log: Callable[[str], None] = lambda line: None, writes: tuple[str, ...] = (),
+          remote: bool | None = None) -> list[Tool]:
     """The tools this server lists, in their fixed order. Which there are depends on what of the kit is there (MCP-8), and on
     what `--allow-write` named: `decision-log` adds `decision_add`, last (MCW-1, MCW-2). Whether the two tools that ask the
-    enforcement adapter say their world is open is settled here, once (HNT-3)."""
+    enforcement adapter say their world is open is settled here, once (HNT-3), or by the server that read it before (PNR-4)."""
     project = Project(root)
     found = {key: optional(module, function, log) for key, (module, function) in OPTIONAL.items()}
-    remote = reaches_out(project)
+    if remote is None:
+        remote = reaches_out(project)
 
     def tool(name: str, title: str, description: str, schema: dict, run: Callable, *extra: Any, open_world: bool = False,
              writing: bool = False, idempotent: bool = False) -> Tool:
