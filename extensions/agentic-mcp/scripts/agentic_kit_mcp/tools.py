@@ -393,9 +393,10 @@ def decision_add(project: Project, args: dict, propose: Callable, screen: Callab
 
 def _only_adds(ctx: Context, spec: str, rel: str, now: bytes | None) -> None:
     """Refuse where writing the log anew would lose what a person wrote in it (HNT-4). The tool says that it only adds, and the
-    kit writes the whole log in its own form, so the log has to be in that form already: line ends aside, its text is what the
-    kit writes for the entries it holds. A log that is not there yet loses nothing; one the kit cannot read is left to the
-    kit's own words, which `propose` gives."""
+    kit writes the whole log in its own form, so the log has to be in that form already: line ends aside, its bytes are the
+    UTF-8 bytes of what the kit writes for the entries it holds (PNR-1). The kit reads a file with bad bytes replaced, so text
+    compared with text would let such bytes through. A log that is not there yet loses nothing; one the kit cannot read is
+    left to the kit's own words, which `propose` gives."""
     if now is None:
         return
     from agentic_kit import decision_log
@@ -403,10 +404,10 @@ def _only_adds(ctx: Context, spec: str, rel: str, now: bytes | None) -> None:
         doc = decision_log.load(ctx, spec)
     except KitError:
         return
-    if doc is not None and now.decode("utf-8", errors="replace").replace("\r\n", "\n") != decision_log.render(doc):
-        raise Refused(f"{rel} holds text that the kit would not write again, such as a comment, a layout of a person's own or a field "
-                      "left empty. This tool only adds, and adding to that log would write it anew and lose that, so nothing was "
-                      f"written. A person can add the question by hand, or with `agentic.py decision add --spec {spec} --title ...`, "
+    if doc is not None and now.replace(b"\r\n", b"\n") != decision_log.render(doc).encode("utf-8"):
+        raise Refused(f"{rel} holds text that the kit would not write again, such as a comment, a layout of a person's own, a field "
+                      "left empty or bytes that are not UTF-8. This tool only adds, and adding to that log would write it anew and "
+                      f"lose that, so nothing was written. A person can add the question by hand, or with `agentic.py decision add --spec {spec} --title ...`, "
                       "which writes the log in the kit's form.")
 
 
@@ -455,6 +456,22 @@ def reaches_out(project: Project) -> bool:
     return not (isinstance(cfg, dict) and cfg.get("adapter") == "file")
 
 
+#: The refusal of PNR-2.
+HELD = ("this server said, when it started, that this tool reaches nothing beyond the project, since `kit.yml` named the file "
+        "adapter then. `kit.yml` now names another adapter, or cannot be read, so the tool would reach further than the server "
+        "said. Nothing was asked. Start the server again, and it says what holds then.")
+
+
+def held(run: Callable) -> Callable:
+    """A tool that asks the enforcement adapter, from a server that said its world is closed (PNR-2): each call reads `kit.yml`
+    again, so the call is refused where `kit.yml` now names an adapter that reaches beyond the project."""
+    def checked(project: Project, args: dict, *extra: Any) -> str:
+        if reaches_out(project):
+            raise Refused(HELD)
+        return run(project, args, *extra)
+    return checked
+
+
 def build(root: Path, loaded: list[str], log: Callable[[str], None] = lambda line: None, writes: tuple[str, ...] = ()) -> list[Tool]:
     """The tools this server lists, in their fixed order. Which there are depends on what of the kit is there (MCP-8), and on
     what `--allow-write` named: `decision-log` adds `decision_add`, last (MCW-1, MCW-2). Whether the two tools that ask the
@@ -501,7 +518,8 @@ def build(root: Path, loaded: list[str], log: Callable[[str], None] = lambda lin
     if found["changeset_get"]:
         tools.append(tool("changeset_get", "Get a change's page",
                           "What the kit puts together about one change, built now from the repository. Reads only.",
-                          _schema({"spec": _SPEC}, ("spec",)), changeset_get, found["changeset_get"], open_world=remote))
+                          _schema({"spec": _SPEC}, ("spec",)), changeset_get if remote else held(changeset_get),
+                          found["changeset_get"], open_world=remote))
     if found["search"]:
         tools.append(tool("search", "Search the project",
                           "Find a text in the files git tracks, as `agentic.py search` does. A hit is one line of a file, with the node of "
@@ -533,7 +551,7 @@ def build(root: Path, loaded: list[str], log: Callable[[str], None] = lambda lin
                       "checks ask GitHub through `gh`. Changes nothing.",
                       _schema({"ids": {"type": "array", "maxItems": 200, "items": {"type": "string", "minLength": 1, "maxLength": 60},
                                        "description": "Check ids, such as CK-GATE-RECORD. Left out: every check."}}),
-                      checks_run, open_world=remote))
+                      checks_run if remote else held(checks_run), open_world=remote))
     if "decision-log" in writes:
         propose = optional("agentic_kit.decision_log", "propose", log)
         if propose is None:

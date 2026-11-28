@@ -85,7 +85,7 @@ mcp_servers:
 - `decision_add` writes `specs/<spec>/decision-log.yml` and the spec's audit log, in the working copy, and nothing else. Nothing is committed.
 - An entry it adds is a proposal. It names `agentic-mcp` under `proposed_by`, for the kit cannot tell which agent called, and it decides nothing: a person decides it with `agentic.py decision decide`, and the person who approves G5 approves what is decided. A question the log holds already is not added again.
 - It refuses while G5 of the spec is approved, since an entry added then opens G5 again. It also refuses a question that is not one line or is longer than 500 characters, an id under `affects` that the spec does not have, and, where `agentic-product` is installed, a question in which the intake screen finds personal data or a credential.
-- It only adds. It writes the log anew in the kit's form, as `agentic.py decision` does, so where the log holds text the kit would not write again, such as a comment, a layout of a person's own or a field left empty, it refuses and writes nothing, since that text would be lost (`docs/design/mcp-tool-hints.md`, HNT-4). A person then adds the question by hand, or with `agentic.py decision add`, which writes the log in the kit's form and loses such text.
+- It only adds. It writes the log anew in the kit's form, as `agentic.py decision` does, so where the log holds text the kit would not write again, such as a comment, a layout of a person's own, a field left empty or bytes that are not UTF-8, it refuses and writes nothing, since that text would be lost (`docs/design/mcp-tool-hints.md`, HNT-4; `docs/design/pull-request-9-review.md`, PNR-1). A person then adds the question by hand, or with `agentic.py decision add`, which writes the log in the kit's form and loses such text.
 - Turning it on is a change of `tools.yml`, reviewed as any other: `CK-TOOL-ALLOWLIST` compares the `args` word for word.
 
 ## Hints
@@ -95,7 +95,7 @@ Each tool describes itself with the hints of the MCP specification, revision 202
 | Tool | `readOnlyHint` | `openWorldHint` | `destructiveHint`, `idempotentHint` |
 |---|---|---|---|
 | `specs_list`, `gate_status`, `spec_read`, `decisions_list`, `search`, `context_pack`, `why` | true | false: they read the project's own files and its git | not sent: they mean something only for a tool that writes |
-| `checks_run`, `changeset_get` | true | true where `kit.yml` names an enforcement adapter other than `file`, since GitHub's asks GitHub through `gh`, and where `kit.yml` cannot be read when the server starts; false with the file adapter | not sent |
+| `checks_run`, `changeset_get` | true | true where `kit.yml` names an enforcement adapter other than `file`, since GitHub's asks GitHub through `gh`, and where `kit.yml` cannot be read when the server starts; false with the file adapter. A server that started with the file adapter refuses their calls once `kit.yml` names another adapter, until it is started again (PNR-2) | not sent |
 | `decision_add` | false | false | false: it only adds (see above); true: a second call with the same arguments writes nothing |
 
 Every tool also has a title for people, such as "List the specs": beside its name from revision 2025-06-18 on, and in its annotations from 2025-03-26 on. Revision 2024-11-05 has neither.
