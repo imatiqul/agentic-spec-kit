@@ -25,6 +25,7 @@ MODERN = ("2026-07-28",)
 HANDSHAKE = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 BATCHES = "2025-03-26"         # the one revision in which a line may hold a JSON array of messages
 NO_ANNOTATIONS = "2024-11-05"  # tool annotations came with 2025-03-26
+UNTITLED = ("2025-03-26", "2024-11-05")  # a tool's own `title`, beside its name, came with 2025-06-18 (HNT-1)
 
 VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
@@ -332,10 +333,14 @@ class Server:
             raise RpcError(INVALID_PARAMS, "Invalid params: this server gives out no cursor. Ask for the list without one")
         listed = []
         for tool in self.tools:
-            entry = {"name": tool.name, "description": tool.description, "inputSchema": tool.schema}
+            entry = {"name": tool.name}
+            if version not in UNTITLED:  # shown before `annotations.title` (HNT-1)
+                entry["title"] = tool.title
+            entry.update({"description": tool.description, "inputSchema": tool.schema})
             if version != NO_ANNOTATIONS:
+                # `destructiveHint` and `idempotentHint` mean something only for a tool that writes (HNT-2)
                 entry["annotations"] = {"title": tool.title, "readOnlyHint": not tool.writes, "openWorldHint": tool.open_world}
-                if tool.writes:  # a tool of this server that writes only adds; the hint's default would say it may destroy (MCW-6)
+                if tool.writes:  # a tool of this server that writes only adds; the hint's default would say it may destroy (MCW-6, HNT-4)
                     entry["annotations"].update({"destructiveHint": False, "idempotentHint": tool.idempotent})
             listed.append(entry)
         return listed
