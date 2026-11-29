@@ -299,14 +299,25 @@ def evidence_hash(src: Source, spec: str, gate: str, files: list[str]) -> str:
     """sha256 over the spec id, the gate id and each evidence file's path and content hash.
 
     Paths are sorted, so the order in a decision record does not matter. A missing file raises:
-    an approval must never be bound to something that is not there.
+    an approval must never be bound to something that is not there. So does a file of the working tree that a link or `..`
+    leads out of the project, before anything is opened, and a file that cannot be read (HQR-5): evidence is a file in the
+    project, and a record names its files itself.
     """
     h = hashlib.sha256()
     h.update(b"agentic-evidence/1\n" + spec.encode() + b"\n" + gate.encode() + b"\n")
+    top = Path(src.root).resolve() if src.ref is None else None
     for rel in sorted(set(files)):
+        if top is not None:
+            real = (Path(src.root) / rel).resolve()
+            if real != top and top not in real.parents:
+                raise KitError(f"evidence file {rel} leads out of the project, and evidence has to be a file in it")
         if not src.exists(rel):
             raise KitError(f"evidence file {rel} does not exist")
-        h.update(rel.encode() + b"\0" + hashlib.sha256(src.read_bytes(rel)).hexdigest().encode() + b"\n")
+        try:
+            content = src.read_bytes(rel)
+        except OSError as exc:
+            raise KitError(f"evidence file {rel} could not be read ({type(exc).__name__}: {exc.strerror or exc})") from None
+        h.update(rel.encode() + b"\0" + hashlib.sha256(content).hexdigest().encode() + b"\n")
     return "sha256:" + h.hexdigest()
 
 

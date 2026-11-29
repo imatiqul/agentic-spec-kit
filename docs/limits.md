@@ -219,17 +219,20 @@ Four features came on 2026-11-28, at the owner's word on four decisions of Phase
 
 ## Found by GitHub Copilot's review of HealthQCopilot's pull request 89, 2026-11-29
 
-The reference repository's pull request 89 installs the kit at `819bd75`, and GitHub Copilot's review of it found three faults in the kit's code. Each holds, and so does a fourth of the same kind, found while checking them; `docs/design/healthqcopilot-89-review.md` has all four (HQR-1 to HQR-4).
+The reference repository's pull request 89 installs the kit at `819bd75`, and GitHub Copilot's review of it found three faults in the kit's code. Each holds, and so does a fourth of the same kind, found while checking them. Copilot's review of the kit's pull request 11, which carries the fixes, found two more, and both hold; `docs/design/healthqcopilot-89-review.md` has all six (HQR-1 to HQR-6).
 
 What was wrong until 2026-11-29, most serious first:
 
 - **A call of `decision_add` that failed could remove a log it had not written.** It took a decision log or an audit log that is there and cannot be read for one that is not there, and its rollback then removed that file, where its folder let it. Now such a file is refused before anything is written, and the rollback removes only a file the call made.
+- **The evidence hash opened any file a decision record named**, through a link or `..`, outside the project too, and a file it could not read stopped the command or check that asked, and the MCP server's `decisions_list`, `gate_status` and `specs_list` with it. The pipeline's connect workflow runs the trusted kit on a pull request's files, so a record in a pull request could name a file of the runner. Now an evidence file that leads out of the project is refused before anything is opened, one that cannot be read is refused with the reason, and `CK-GATE-RECORD` names either.
 - **`record --change` and `connect mirror` kept a record that `CK-GATE-RECORD` rejects**, such as one with an empty commit or no evidence files, where its decision, its hash and its reviews were the same. Now each keeps a record only where the check finds nothing wrong with it, and otherwise records the gate again from the reviews.
 - **`decisions_list` read a decision log that a link leads out of the project**, and returned its words. Now it gives the log's path and why it was refused, as it does for a record.
+- **`decision_add` could wait for ever** where a FIFO was at a log's path, since it opened what was there. Now it opens a log only where it is a regular file, and refuses anything else there before anything is written.
 
 What it still does not do:
 
-- **The MCP server's rule about links covers only the files it returns itself** (MCP-18, HQR-1): a spec file, a decision record, a spec's decision log and the target of `why`. To build what `changeset_get`, `context_pack`, `search` and `checks_run` return, the kit reads the files it needs as its commands do, and the server does not ask where a link leads for those.
+- **The MCP server's rule about links covers only the files it returns itself** (MCP-18, HQR-1): a spec file, a decision record, a spec's decision log and the target of `why`; and the kit refuses an evidence file that leads out of the project, for every command (HQR-5). To build what `changeset_get`, `context_pack`, `search` and `checks_run` return, the kit reads the other files it needs as its commands do, and the server does not ask where a link leads for those.
+- **A command that appends to an audit log, such as `record`, opens what is at its path**, and waits where a FIFO is there. The MCP server's `decision_add` refuses such a path first (HQR-6); a person who runs the command sees it wait and can stop it.
 
 ## Never run
 

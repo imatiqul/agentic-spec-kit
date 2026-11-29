@@ -10,6 +10,8 @@ Run: python -m pytest tests/test_healthqcopilot_89_review.py -q
 import json
 import os
 import pathlib
+import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -198,3 +200,144 @@ def test_AC_004_connect_mirror_skips_a_gate_whose_record_is_sound(tmp_path):
     code, out = tc.cli(root, "connect", "mirror", "--change", bw.CHANGE, "--write")
     assert code == 0 and f"{bw.SPEC} {bw.GATE}: approve - recorded" not in out, out
     assert record.read_bytes() == before
+
+
+# ── HQR-5: an evidence file is a file in the project ────────────────────────────
+
+def watching(monkeypatch, target):
+    """The paths that are opened and lead to `target`, as the kit opens a file of the working tree."""
+    opened, real, aim = [], pathlib.Path.open, os.path.normcase(str(Path(target).resolve()))
+
+    def watched(self, *args, **kwargs):
+        if os.path.normcase(str(Path(self).resolve())) == aim:
+            opened.append(str(self))
+        return real(self, *args, **kwargs)
+    monkeypatch.setattr(pathlib.Path, "open", watched)
+    return opened
+
+
+def g5(root, files):
+    """A G5 record of 021-notes that lists these evidence files, with the hash they have now."""
+    digest = core.evidence_hash(core.Source(root), fw.NOTES, "G5", files)
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    record = {"schema": "agentic-decision/1", "spec": fw.NOTES, "gate": "G5", "decision": "approve", "commit": head,
+              "evidence": {"hash": digest, "files": files},
+              "approvals": [{"reviewer": "pat", "role": "tech-lead", "review_ref": "pull/1#review-1"}]}
+    path = root / core.KIT_DIR / "decisions" / fw.NOTES / "G5.yml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8", newline="\n")
+
+
+def listed(root):
+    """decisions_list for 021-notes, called in this process: the answer and its G5 row."""
+    text = tools.decisions_list(tools.Project(root), {"spec": fw.NOTES}, decision_log.entries)
+    answer = json.loads(text)
+    return text, answer, next(row for row in answer["decisions"] if row["path"].endswith("/G5.yml"))
+
+
+def test_AC_005_an_evidence_file_that_leads_out_of_the_project_or_cannot_be_read_is_refused(tmp_path, monkeypatch):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    g5(root, [fw.LOG])
+    assert listed(root)[2]["evidence_unchanged"] is True, "the log as it was recorded"
+
+    log = root / fw.LOG
+    outside = tmp_path / "outside" / "decision-log.yml"
+    outside.parent.mkdir()
+    outside.write_bytes(log.read_bytes().replace(fw.ASKED.encode(), f"Is {CANARY} read?".encode()))
+    log.unlink()
+    try:
+        os.symlink(outside, log)
+    except (OSError, NotImplementedError) as wrong:
+        pytest.skip(f"this system would not make a link ({wrong}), so the half about links was not tried")
+    with monkeypatch.context() as patch:
+        opened = watching(patch, outside)
+        text, answer, row = listed(root)
+        assert opened == [], "the file outside the project is not opened"
+    assert row["evidence_unchanged"] is False and row["record"]["gate"] == "G5", row
+    assert CANARY not in text and "a link leads it out of the project" in answer["decision_log"]["refused"]
+    for files in ([fw.LOG], ["../outside/decision-log.yml"]):
+        with pytest.raises(core.KitError) as refused:
+            core.evidence_hash(core.Source(root), fw.NOTES, "G5", files)
+        assert "leads out of the project" in str(refused.value), files
+
+    plain = fw.project(tmp_path / "unreadable")
+    first_entry(plain)
+    tasks = f"specs/{fw.NOTES}/tasks.md"
+    g5(plain, [tasks, fw.LOG])
+    for rel in (tasks, fw.LOG):
+        with monkeypatch.context() as patch:
+            unreadable(patch, (plain / rel).resolve())
+            text, answer, row = listed(plain)
+            assert row["evidence_unchanged"] is False, (rel, row)
+            with pytest.raises(core.KitError) as refused:
+                core.evidence_hash(core.Source(plain), fw.NOTES, "G5", [rel])
+            assert f"evidence file {rel} could not be read" in str(refused.value), str(refused.value)
+        if rel == fw.LOG:
+            assert answer["decision_log"]["path"] == fw.LOG and "could not be read" in answer["decision_log"]["refused"], answer["decision_log"]
+        else:
+            assert [entry["title"] for entry in answer["decision_log"]] == [fw.ASKED]
+
+
+# ── HQR-6: decision_add opens a log only where it is a regular file ─────────────
+
+def within(seconds, call):
+    """What `call` returned or raised, or None where it had not ended after `seconds`."""
+    import threading
+    ended = {}
+
+    def run():
+        try:
+            ended["value"] = call()
+        except BaseException as wrong:  # noqa: BLE001 (the test reads it)
+            ended["raised"] = wrong
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    return None if worker.is_alive() else ended
+
+
+def release(fifo):
+    """Let a reader that waits on the FIFO go on: open it for writing, and close it."""
+    try:
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+    except OSError:
+        pass
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="this system has no FIFOs")
+def test_AC_006_a_fifo_at_a_log_s_path_is_refused_without_being_opened(tmp_path):
+    proposed = []
+
+    def fails(ctx, spec, questions, writer, **kwargs):
+        proposed.append(questions)
+        raise OSError("the disk is full")
+
+    for rel in (fw.AUDIT, fw.LOG):
+        for question in (QUESTION, fw.ASKED):  # a new question, and one the log holds already
+            root = fw.project(tmp_path / f"{rel.rsplit('/', 1)[-1]}-{len(question)}")
+            first_entry(root)
+            (root / rel).unlink()
+            os.mkfifo(root / rel)
+            ended = within(10, lambda: tools.decision_add(tools.Project(root), {"spec": fw.NOTES, "question": question}, fails))
+            if ended is None:
+                release(root / rel)
+            assert ended is not None, f"decision_add was still waiting on the FIFO at {rel} after 10 seconds"
+            refused = ended.get("raised")
+            assert isinstance(refused, tools.Refused) and f"{rel} is there and could not be read" in str(refused), ended
+            assert proposed == [] and stat.S_ISFIFO(os.lstat(root / rel).st_mode), "nothing is proposed, and the FIFO is left there"
+
+    root = fw.project(tmp_path / "taken")
+    first_entry(root)
+    audit = root / fw.AUDIT
+
+    def takes_the_audit_log(ctx, spec, questions, writer, **kwargs):  # while the call runs, a FIFO takes the audit log's place
+        audit.unlink()
+        os.mkfifo(audit)
+        raise OSError("the disk is full")
+    ended = within(10, lambda: tools.decision_add(tools.Project(root), {"spec": fw.NOTES, "question": QUESTION}, takes_the_audit_log))
+    if ended is None:
+        release(audit)
+    assert ended is not None, "the rollback was still waiting on the FIFO after 10 seconds"
+    said = str(ended.get("raised"))
+    assert f"{fw.AUDIT} could not be put back as it was before the call (it is no longer a regular file)" in said, said

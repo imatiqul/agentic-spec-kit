@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import errno
 import importlib
 import importlib.util
 import json
@@ -295,10 +296,11 @@ def decisions_list(project: Project, args: dict, log_entries: Callable | None = 
         rel = decision_log.log_path(spec)
         try:
             project.inside(rel)
+            answer["decision_log"] = log_entries(ctx, spec)
         except Refused as no:
             answer["decision_log"] = {"path": rel, "refused": str(no)}
-        else:
-            answer["decision_log"] = log_entries(ctx, spec)
+        except OSError as wrong:  # the rest of the answer stands (HQR-5)
+            answer["decision_log"] = {"path": rel, "refused": f"{rel} could not be read ({type(wrong).__name__}: {wrong.strerror or wrong})."}
     return records(answer)
 
 
@@ -420,9 +422,12 @@ def _only_adds(ctx: Context, spec: str, rel: str, now: bytes | None) -> None:
 
 def _bytes(path: Path) -> bytes | None:
     """What a file holds, or None where nothing at all is at the path. Anything that is there and cannot be read, whether a
-    file, a folder or a link that leads nowhere, raises OSError: it is not taken for a file that is missing (HQR-2)."""
+    file, a folder or a link that leads nowhere, raises OSError: it is not taken for a file that is missing (HQR-2). Only a
+    regular file is opened: reading a FIFO waits for a writer (HQR-6)."""
     if not os.path.lexists(path):
         return None
+    if not path.is_file():
+        raise OSError(errno.EINVAL, "not a regular file", str(path))
     return path.read_bytes()
 
 
@@ -441,7 +446,8 @@ def _kept(root: Path, names) -> dict[str, bytes | None]:
 
 def _put_back(root: Path, kept: dict[str, bytes | None]) -> list[tuple[str, str]]:
     """Put each file back as it was, and give (name, why) for each that could not be (PRV-8). A file is removed only where
-    nothing was at its path before the call: the call made it (HQR-2)."""
+    nothing was at its path before the call: the call made it (HQR-2). A path that is no longer a regular file is not opened,
+    since a FIFO would wait (HQR-6)."""
     stuck = []
     for name, before in kept.items():
         path = root / name
@@ -449,6 +455,9 @@ def _put_back(root: Path, kept: dict[str, bytes | None]) -> list[tuple[str, str]
             if before is None:
                 if os.path.lexists(path):
                     path.unlink()
+                continue
+            if os.path.lexists(path) and not path.is_file():
+                stuck.append((name, "it is no longer a regular file"))
                 continue
             try:
                 same = path.read_bytes() == before
