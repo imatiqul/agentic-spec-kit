@@ -18,7 +18,7 @@ python .specify/extensions/agentic-mcp/scripts/agentic_mcp.py --root .    # an M
 | `specs_list` | none | The profile and the specs: title, declared tier, owner role, lane, which of `spec.md`, `plan.md` and `tasks.md` exist, and the spec's row of the gate board |
 | `gate_status` | `spec`; `gate` optional | What the `gate` command prints with `--json`: evidence files and their hash, whether a decision is recorded for that evidence, the roles that must approve, the line a person pastes, and the evidence that is not committed. Without `gate`: every gate the spec needs |
 | `spec_read` | `spec`; `file`: `spec`, `plan` or `tasks`; `section` optional | The file, or one section by its heading with what stands under it |
-| `decisions_list` | `spec` | The gate decision records as they are on disk, each with whether its evidence is unchanged; and the decision log, where the kit has one |
+| `decisions_list` | `spec` | The gate decision records as they are on disk, each with whether its evidence is unchanged; and the decision log, where the kit has one. A record or a log that a link leads out of the project is given as its path and why it was refused |
 | `changeset_get` | `spec` | What the kit puts together about one change. Listed only where the kit has that module |
 | `search` | `text`; `spec`, `node`, `limit` optional | What the kit's search finds. Listed only where the kit has that module |
 | `context_pack` | `spec`, `item` | The context pack of a work item, built now and not written. Listed where `agentic-team` is installed |
@@ -82,7 +82,7 @@ mcp_servers:
 }
 ```
 
-- `decision_add` writes `specs/<spec>/decision-log.yml` and the spec's audit log, in the working copy, and nothing else. Nothing is committed.
+- `decision_add` writes `specs/<spec>/decision-log.yml` and the spec's audit log, in the working copy, and nothing else. Nothing is committed. It reads both before anything else reads them: where either is there and is not a regular file it can read, the call is refused and nothing is written. A call that fails puts each back as it was, and removes only a file it made (HQR-2).
 - An entry it adds is a proposal. It names `agentic-mcp` under `proposed_by`, for the kit cannot tell which agent called, and it decides nothing: a person decides it with `agentic.py decision decide`, and the person who approves G5 approves what is decided. A question the log holds already is not added again.
 - It refuses while G5 of the spec is approved, since an entry added then opens G5 again. It also refuses a question that is not one line or is longer than 500 characters, an id under `affects` that the spec does not have, and, where `agentic-product` is installed, a question in which the intake screen finds personal data or a credential.
 - It only adds. It writes the log anew in the kit's form, as `agentic.py decision` does, so where the log holds text the kit would not write again, such as a comment, a layout of a person's own, a field left empty or bytes that are not UTF-8, it refuses and writes nothing, since that text would be lost (`docs/design/mcp-tool-hints.md`, HNT-4; `docs/design/pull-request-9-review.md`, PNR-1). A person then adds the question by hand, or with `agentic.py decision add`, which writes the log in the kit's form and loses such text.

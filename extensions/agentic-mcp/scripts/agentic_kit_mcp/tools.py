@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
+import errno
 import importlib
 import importlib.util
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -289,8 +291,16 @@ def decisions_list(project: Project, args: dict, log_entries: Callable | None = 
         gate = str(record.get("gate"))
         found.append({"path": rel, "evidence_unchanged": reports.current(ctx, spec, gate, {gate: (rel, record)}), "record": record})
     answer: dict = {"spec": spec, "decisions": found}
-    if log_entries is not None:
-        answer["decision_log"] = log_entries(ctx, spec)
+    if log_entries is not None:  # the tool returns the log's words too, so it asks where a link leads it, as for a record (HQR-1)
+        from agentic_kit import decision_log
+        rel = decision_log.log_path(spec)
+        try:
+            project.inside(rel)
+            answer["decision_log"] = log_entries(ctx, spec)
+        except Refused as no:
+            answer["decision_log"] = {"path": rel, "refused": str(no)}
+        except OSError as wrong:  # the rest of the answer stands (HQR-5)
+            answer["decision_log"] = {"path": rel, "refused": f"{rel} could not be read ({type(wrong).__name__}: {wrong.strerror or wrong})."}
     return records(answer)
 
 
@@ -369,12 +379,11 @@ def decision_add(project: Project, args: dict, propose: Callable, screen: Callab
         raise Refused(f"G5 of {spec} is approved, and an entry added now would open it again. That is for the person who decides: "
                       "nothing was added.")
     rel = project.inside(decision_log.log_path(spec))
-    project.inside(f"{KIT_DIR}/audit/{spec}.jsonl")
+    kept = _kept(project.root, (rel, project.inside(f"{KIT_DIR}/audit/{spec}.jsonl")))  # before anything reads either log (HQR-2)
     held = next((entry for entry in decision_log.entries(ctx, spec) if entry["title"].casefold() == asked.casefold()), None)
     if held is not None:  # nothing is written, and no entry is changed (MCW-3)
         return records({"spec": spec, "path": rel, "added": False, "entry": held,
                         "note": f"The log holds this question already, as {held['id']} ({held['state']}). Nothing was written."})
-    kept = {name: _bytes(project.root / name) for name in (rel, f"{KIT_DIR}/audit/{spec}.jsonl")}
     _only_adds(ctx, spec, rel, kept[rel])
     try:
         entry = propose(ctx, spec, [asked], WRITER, affects=refs, actor={"type": "agent", "id": WRITER})[0]
@@ -412,24 +421,49 @@ def _only_adds(ctx: Context, spec: str, rel: str, now: bytes | None) -> None:
 
 
 def _bytes(path: Path) -> bytes | None:
-    """What a file holds, or None where there is no file."""
-    try:
-        return path.read_bytes() if path.is_file() else None
-    except OSError:
+    """What a file holds, or None where nothing at all is at the path. Anything that is there and cannot be read, whether a
+    file, a folder or a link that leads nowhere, raises OSError: it is not taken for a file that is missing (HQR-2). Only a
+    regular file is opened: reading a FIFO waits for a writer (HQR-6)."""
+    if not os.path.lexists(path):
         return None
+    if not path.is_file():
+        raise OSError(errno.EINVAL, "not a regular file", str(path))
+    return path.read_bytes()
+
+
+def _kept(root: Path, names) -> dict[str, bytes | None]:
+    """What each file holds before the call, or None where nothing is there yet: what a call that fails puts back. A file
+    that is there and cannot be read could not be put back, so it is refused, and nothing is written (HQR-2)."""
+    kept = {}
+    for name in names:
+        try:
+            kept[name] = _bytes(root / name)
+        except OSError as wrong:
+            raise Refused(f"nothing was written: {name} is there and could not be read ({type(wrong).__name__}: "
+                          f"{wrong.strerror or wrong}), so it could not be put back as it was if the call failed.") from None
+    return kept
 
 
 def _put_back(root: Path, kept: dict[str, bytes | None]) -> list[tuple[str, str]]:
-    """Put each file back as it was, and give (name, why) for each that could not be (PRV-8)."""
+    """Put each file back as it was, and give (name, why) for each that could not be (PRV-8). A file is removed only where
+    nothing was at its path before the call: the call made it (HQR-2). A path that is no longer a regular file is not opened,
+    since a FIFO would wait (HQR-6)."""
     stuck = []
     for name, before in kept.items():
         path = root / name
-        if _bytes(path) == before and (before is not None or not path.exists()):
-            continue
         try:
             if before is None:
-                path.unlink()
-            else:
+                if os.path.lexists(path):
+                    path.unlink()
+                continue
+            if os.path.lexists(path) and not path.is_file():
+                stuck.append((name, "it is no longer a regular file"))
+                continue
+            try:
+                same = path.read_bytes() == before
+            except OSError:
+                same = False
+            if not same:
                 path.write_bytes(before)
         except OSError as wrong:
             stuck.append((name, f"{type(wrong).__name__}: {wrong}"))
