@@ -6,11 +6,14 @@ with the helpers of tests/test_mcp.py and the project of tests/test_mcp_first_wr
 in this process, so that one file can be made unreadable for one call. HQR-3 and HQR-4 take the demo's project of
 tests/test_both_ways_to_record.py, with G1 recorded from review 2 by `record --change`. For HQR-7 a link takes a log's place
 while a call runs: the stand-in for the kit's `propose` puts it there, which is the moment after the tool's own checks.
+For AC-009 the link comes later still: just before the file is opened, after the kit's own question, where only the open
+itself can refuse it.
 Run: python -m pytest tests/test_healthqcopilot_89_review.py -q
 """
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 from pathlib import Path
@@ -473,3 +476,96 @@ def test_AC_008_the_documents_say_what_the_rule_about_links_holds_against():
                 if line.startswith("MCP-18 got a note on 2026-11-29"))
     for words in (guard, "made when a call reads the tree", "the folders above a log", confine, "HQR-8"):
         assert words in note, words
+
+
+# ── HQR-7 in one step (AC-009): a link that comes after the question, just before the open ──
+
+ONE_STEP = pytest.mark.skipif(not getattr(os, "O_NOFOLLOW", 0),
+                              reason="this system cannot open a file without following a link: there the question and the open "
+                                     "are two steps, and the tests of AC-007 run that way")
+
+
+def link_just_before_the_open(monkeypatch, path, target, to_write=None):
+    """Just before the next `os.open` of this path, a link to `target` takes the file's place: after every question the kit
+    or the tool has asked of the path by then. With `to_write`, only an open to write (True) or to read (False) counts.
+    Gives a list that holds the flags of that open once it has happened."""
+    real, aim, seen = os.open, os.path.normcase(str(path)), []
+
+    def opening(file, flags, *args, **kwargs):
+        if not seen and isinstance(file, (str, os.PathLike)) and os.path.normcase(os.fspath(file)) == aim \
+                and to_write in (None, bool(flags & (os.O_WRONLY | os.O_RDWR))):
+            seen.append(flags)
+            linked(target, path)
+        return real(file, flags, *args, **kwargs)
+    monkeypatch.setattr(os, "open", opening)
+    return seen
+
+
+@ONE_STEP
+@pytest.mark.parametrize("mode", ["w", "a"], ids=["decision_log.write", "audit_append"])
+def test_AC_009_a_writer_refuses_a_link_that_comes_just_before_its_open(tmp_path, monkeypatch, mode):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    project = tools.Project(root)
+    rel = fw.LOG if mode == "w" else fw.AUDIT
+    target = tmp_path / "outside" / rel.rsplit("/", 1)[-1]
+    target.parent.mkdir()
+    target.write_bytes((project.root / rel).read_bytes())
+    held = target.read_bytes()
+    doc = decision_log.load(project.context(), fw.NOTES)
+    seen = link_just_before_the_open(monkeypatch, project.root / rel, target)
+    with pytest.raises(core.KitError, match=f"{re.escape(rel)} is a link"):
+        if mode == "w":
+            decision_log.write(project.context(), fw.NOTES, doc)
+        else:
+            core.audit_append(project.root, fw.NOTES, {"type": "kit", "id": "test"}, "test.entry")
+    assert seen and seen[0] & os.O_NOFOLLOW, "the link came after the kit's question, and the open was asked not to follow one"
+    assert bool(seen[0] & os.O_TRUNC) == (mode == "w") and bool(seen[0] & os.O_APPEND) == (mode == "a"), "in this writer's mode"
+    assert target.read_bytes() == held, "nothing was written through the link, and nothing of the file was cut off"
+    assert os.path.islink(project.root / rel)
+
+
+@ONE_STEP
+@BOTH_LOGS
+def test_AC_009_the_snapshot_reads_nothing_through_a_link_that_comes_just_before_its_open(tmp_path, monkeypatch, rel):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    project = tools.Project(root)
+    target = tmp_path / "theirs.txt"
+    target.write_bytes(THEIRS)
+    proposed = []
+
+    def never(ctx, spec, questions, writer, **kwargs):
+        proposed.append(questions)
+        raise OSError("the disk is full")
+    seen = link_just_before_the_open(monkeypatch, project.root / rel, target, to_write=False)
+    with pytest.raises(tools.Refused) as refused:
+        tools.decision_add(project, {"spec": fw.NOTES, "question": QUESTION}, never)
+    assert seen and seen[0] & os.O_NOFOLLOW and not seen[0] & (os.O_WRONLY | os.O_RDWR), "the snapshot's read, asked not to follow a link"
+    assert f"nothing was written: {rel} is a link" in str(refused.value), str(refused.value)
+    assert proposed == [] and target.read_bytes() == THEIRS
+
+
+@ONE_STEP
+@BOTH_LOGS
+@pytest.mark.parametrize("step", ["read", "write"])
+def test_AC_009_the_rollback_follows_no_link_that_comes_just_before_its_open(tmp_path, monkeypatch, rel, step):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    project = tools.Project(root)
+    target = tmp_path / "theirs.txt"
+    target.write_bytes(THEIRS)
+    armed = []
+
+    def part_of_a_change_then_the_failure(ctx, spec, questions, writer, **kwargs):
+        with (project.root / rel).open("ab") as fh:  # the call wrote part of a change, so the rollback has something to put back
+            fh.write(b"part of a change\n")
+        armed.append(link_just_before_the_open(monkeypatch, project.root / rel, target, to_write=(step == "write")))
+        raise OSError("the disk is full")
+    with pytest.raises(tools.Refused) as refused:
+        tools.decision_add(project, {"spec": fw.NOTES, "question": QUESTION}, part_of_a_change_then_the_failure)
+    seen, said = armed[0], str(refused.value)
+    assert seen and seen[0] & os.O_NOFOLLOW and bool(seen[0] & (os.O_WRONLY | os.O_RDWR)) == (step == "write"), "the rollback's own open"
+    assert target.read_bytes() == THEIRS, "the file outside the project is as it was"
+    assert f"{rel} could not be put back as it was before the call (a link is at its path now" in said, said
+    assert "nothing was written" not in said.lower(), said
