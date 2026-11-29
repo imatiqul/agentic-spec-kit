@@ -217,6 +217,20 @@ Four features came on 2026-11-28, at the owner's word on four decisions of Phase
 - **The MCP server writes where a person started it to, and then into a decision log alone.** With `--allow-write decision-log` it lists `decision_add` (`docs/design/mcp-first-write.md`). The kit cannot tell which agent called the tool: every entry it adds names `agentic-mcp`, as a proposal that decides nothing. The question is screened for personal data and credentials only where the product extension is there. The tool writes the log anew in the kit's form, as `agentic.py decision` does, so it refuses a log that holds text the kit would not write again, such as a comment, a layout of a person's own, a field left empty or bytes that are not UTF-8, and writes nothing (`docs/design/mcp-tool-hints.md`, HNT-4); `agentic.py decision` still writes such a log anew, and that text is lost then. No coding agent has called it.
 - **A decision bound to a review proves that its owner approved that outcome in the channel, and no more.** `CK-DECISION-REVIEW` asks who wrote the review a decision names, as `CK-APPROVER` does for a gate (`docs/design/decision-review.md`). The kit still cannot tell who typed `decision decide`, and binding is optional unless `kit.yml` asks for it with `decisions: {bind_to_review: required}`. The log is part of G5's evidence, so a binding written after G5 was approved opens G5 again, as any change of the log does. Where approvals are dismissed on a push, a binding pushed onto the pull request dismisses the review it names; the owner approves again with the same line, and the check accepts that later review. No review on GitHub has carried a decision's line.
 
+## Found by GitHub Copilot's review of HealthQCopilot's pull request 89, 2026-11-29
+
+The reference repository's pull request 89 installs the kit at `819bd75`, and GitHub Copilot's review of it found three faults in the kit's code. Each holds, and so does a fourth of the same kind, found while checking them; `docs/design/healthqcopilot-89-review.md` has all four (HQR-1 to HQR-4).
+
+What was wrong until 2026-11-29, most serious first:
+
+- **A call of `decision_add` that failed could remove a log it had not written.** It took a decision log or an audit log that is there and cannot be read for one that is not there, and its rollback then removed that file, where its folder let it. Now such a file is refused before anything is written, and the rollback removes only a file the call made.
+- **`record --change` and `connect mirror` kept a record that `CK-GATE-RECORD` rejects**, such as one with an empty commit or no evidence files, where its decision, its hash and its reviews were the same. Now each keeps a record only where the check finds nothing wrong with it, and otherwise records the gate again from the reviews.
+- **`decisions_list` read a decision log that a link leads out of the project**, and returned its words. Now it gives the log's path and why it was refused, as it does for a record.
+
+What it still does not do:
+
+- **The MCP server's rule about links covers only the files it returns itself** (MCP-18, HQR-1): a spec file, a decision record, a spec's decision log and the target of `why`. To build what `changeset_get`, `context_pack`, `search` and `checks_run` return, the kit reads the files it needs as its commands do, and the server does not ask where a link leads for those.
+
 ## Never run
 
 As of 2026-11-22 none of the following has happened, so everything that depends on it is unproven:
