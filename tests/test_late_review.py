@@ -1,5 +1,5 @@
-"""Tests for docs/design/late-review.md (LRV-1 to LRV-6): a review that comes after the merge, and approval lines in
-the message of a merge commit.
+"""Tests for docs/design/late-review.md (LRV-1 to LRV-10): a review that comes after the merge, approval lines in the
+message of a merge commit, and a line in a review that does not count.
 
 No test reaches GitHub. The pull requests and their reviews come from the file adapter's stand-in. The job's script is
 run with bash, a stand-in for `gh`, a stand-in for the kit and a local repository, as PRV-9's test runs it.
@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "extensions" / "agentic" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agentic_kit import core, selftest  # noqa: E402
+from agentic_kit.__main__ import _evidence_files, stated_reviews  # noqa: E402
 
 core.load_plugins(ROOT / "extensions" / "agentic" / "scripts")
 
@@ -473,3 +474,145 @@ def test_AC_006_the_documents_say_what_to_do_where_a_pull_request_was_merged_bef
     assert "The job `mirror-after-merge` ran on 2026-11-29" in readme and "The mirror job has not run" not in readme
     row = next(line for line in read("docs/design/both-ways-to-record.md").splitlines() if line.startswith("| BWR-6 |"))
     assert "late-review.md" in row and "LRV-5" in row
+
+
+# ── LRV-7 to LRV-10: a line in a review that does not count ───────────────────────
+
+def carried(root, gate, digest):
+    """What the kit reads from the reviews of the sample's pull request, for one gate."""
+    return stated_reviews(tc.ctx(root), SPEC, gate, "pull/1", digest, any_role=False)
+
+
+def review(root, rid, who, state, text, **more):
+    tc._review(root, id=rid, reviewer=who, state=state, body="Read.\n" + text, **more)
+
+
+def waiting_at_g5(tmp_path, name):
+    """The sample with G5 open again, which needs more than one role and more than one person. The project, G5's line,
+    and the roles it needs."""
+    root = tbw.sample(tmp_path, name)
+    assert tc.cli(root, "brief", "--spec", SPEC, "--gate", "G5", "--write")[0] == 0
+    c = tc.ctx(root)
+    digest = core.evidence_hash(c.src, SPEC, "G5", _evidence_files(c, SPEC, "G5", None))
+    return root, core.approval_line("G5", "approve", digest), carried(root, "G5", digest)["needed"]
+
+
+def test_AC_007_a_review_that_only_carries_the_line_is_told_apart_and_states_nothing(tmp_path):
+    for state in ("COMMENTED", "DISMISSED", "CHANGES_REQUESTED"):
+        root, line = waiting_at_g6(tmp_path, f"only-{state.lower()}")
+        review(root, "95", "bob", state, line)
+        found = carried(root, "G6", line.split()[-1])
+        assert [(r.id, r.state, decision) for r, decision in found["elsewhere"]] == [("95", state, "approve")], state
+        assert not found["stated"] and not found["approvals"] and found["decision"] is None and found["missing"], state
+
+    root, line = waiting_at_g6(tmp_path, "not-listed")
+    review(root, "96", "mallory", "COMMENTED", line)               # holds none of the gate's roles
+    review(root, "97", "bob", "COMMENTED", line, type="Bot")       # not a person's account
+    review(root, "98", "bob", "COMMENTED", line[:-4] + ("0000" if not line.endswith("0000") else "1111"))   # other evidence
+    assert carried(root, "G6", line.split()[-1])["elsewhere"] == []
+
+    root, line = waiting_at_g6(tmp_path, "approving")
+    review(root, "94", "bob", "COMMENTED", line)                   # an earlier comment by the person whose approval follows
+    review(root, "99", "bob", "APPROVED", line)
+    found = carried(root, "G6", line.split()[-1])
+    assert [r.id for r, _ in found["stated"]] == ["99"] and not found["missing"]
+    assert found["elsewhere"] == [], "the role is covered, so the comment would add nothing in any state"
+
+    root, line = waiting_at_g6(tmp_path, "twice")
+    review(root, "95", "bob", "COMMENTED", line + "\n" + line.replace(" approve ", " approve-with-conditions "))
+    assert [r.id for r, _ in carried(root, "G6", line.split()[-1])["elsewhere"]] == ["95"], "a review is listed once"
+
+    # a review in the state its own line asks for is never listed, whatever else is there: here someone with no role
+    # sends the gate back, so no role is covered, and the approval of the role's holder is a statement, not a stray line
+    root, line = waiting_at_g6(tmp_path, "sent-back-by-another")
+    review(root, "93", "mallory", "CHANGES_REQUESTED", line.replace(" approve ", " reject "))
+    review(root, "99", "bob", "APPROVED", line)
+    found = carried(root, "G6", line.split()[-1])
+    assert found["decision"] == "reject" and found["missing"] and found["elsewhere"] == [], found
+
+
+def test_AC_008_record_names_a_review_that_carries_the_line_where_it_does_not_count(tmp_path):
+    def record(root, gate="G6"):
+        code, out = tc.cli(root, "record", "--spec", SPEC, "--gate", gate, "--change", "pull/1")
+        return code, flat(out)
+
+    root, line = waiting_at_g6(tmp_path, "comment")
+    review(root, "95", "bob", "COMMENTED", line)
+    code, out = record(root)
+    assert code == 2 and "review 95 by bob carries the line, and its state is COMMENTED, not APPROVED" in out, out
+    assert "A line counts only in an approving review" in out and "bob submits it again in an approving review of pull/1" in out, out
+    assert "GitHub lets nobody approve a pull request they opened" in out and "agentic-open-pull-request" in out, out
+    assert "Nothing was recorded." in out and not tbw.g6(root).exists(), out
+
+    root, line = waiting_at_g6(tmp_path, "dismissed")
+    review(root, "95", "bob", "DISMISSED", line)
+    code, out = record(root)
+    assert code == 2 and "review 95 by bob carries the line, and its state is DISMISSED, not APPROVED" in out, out
+    assert "bob approves again with the same line" in out and "opened" not in out and not tbw.g6(root).exists(), out
+
+    root, line = waiting_at_g6(tmp_path, "sent-back-in-an-approval")
+    review(root, "95", "bob", "APPROVED", line.replace(" approve ", " reject "))
+    code, out = record(root)
+    assert code == 2 and "review 95 by bob carries the line, and its state is APPROVED, not CHANGES_REQUESTED" in out, out
+    assert "counts only in a review that requests changes" in out and "GitHub" not in out and not tbw.g6(root).exists(), out
+
+    root, line, needed = waiting_at_g5(tmp_path, "two-roles")
+    assert len(needed) > 1, needed
+    review(root, "96", "alice", "APPROVED", line)
+    review(root, "97", "bob", "COMMENTED", line)
+    still = carried(root, "G5", line.split()[-1])["missing"]
+    assert len(still) == 1, still
+    record_file = root / core.KIT_DIR / f"decisions/{SPEC}/G5.yml"
+    before = record_file.read_bytes()
+    code, out = record(root, "G5")
+    assert code == 2 and f"G5 still needs each of: {still[0]}" in out, out
+    assert "review 97 by bob carries the line, and its state is COMMENTED, not APPROVED" in out and record_file.read_bytes() == before, out
+
+
+def test_AC_009_mirror_names_a_review_that_carries_the_line_where_it_does_not_count(tmp_path):
+    root, line = waiting_at_g6(tmp_path, "comment")
+    review(root, "95", "bob", "COMMENTED", line)
+    page = tmp_path / "page.md"
+    code, out = mirror(root, "--change", "pull/1", "--write", "--summary", str(page))
+    row = f"{SPEC} G6: approve - not recorded: review 95 by bob carries the line, and its state is COMMENTED, not APPROVED"
+    assert code == 0 and row in out and "bob submits it again in an approving review of pull/1" in out, out
+    assert "GitHub lets nobody approve a pull request they opened" in out and not tbw.g6(root).exists(), out
+    assert row in flat(page.read_text(encoding="utf-8")) and "## Mirroring the reviews of pull/1" in page.read_text(encoding="utf-8")
+
+    review(root, "96", "bob", "DISMISSED", line)   # a second one, later: the row is about the last
+    code, out = mirror(root, "--change", "pull/1", "--write")
+    assert code == 0 and f"{SPEC} G6: approve - not recorded: review 96 by bob carries the line, and its state is DISMISSED" in out, out
+    assert "bob approves again with the same line" in out and "1 earlier review carries it" in out and not tbw.g6(root).exists(), out
+
+    both, line = waiting_at_g6(tmp_path, "message-and-comment")
+    reviewed, merged = merged_repository(both, f"Merge pull request #1 from demo/feature\n\n{line}\n")
+    merged_as(both, merged, reviewed)
+    review(both, "95", "bob", "COMMENTED", line, commit=reviewed)
+    code, out = mirror(both, "--merged", merged, "--write")
+    assert code == 0 and f"{SPEC} G6: approve - not recorded: review 95 by bob carries the line" in out, out
+    assert "message of the merge commit" not in out and not tbw.g6(both).exists(), out
+
+    two, line, needed = waiting_at_g5(tmp_path, "two-roles")
+    review(two, "96", "alice", "APPROVED", line)
+    review(two, "97", "bob", "COMMENTED", line)
+    still = carried(two, "G5", line.split()[-1])["missing"]
+    code, out = mirror(two, "--change", "pull/1", "--write")
+    assert code == 0 and f"{SPEC} G5: approve - waiting for {still[0]}. review 97 by bob carries the line, and its state is COMMENTED" in out, out
+
+    flow = yaml.safe_load(CONNECT_FLOW.read_text(encoding="utf-8"))
+    onto = "\n".join(step.get("run", "") for step in flow["jobs"]["mirror"]["steps"])
+    assert "connect mirror" in onto and '--summary "$GITHUB_STEP_SUMMARY"' in onto, "the job that mirrors onto the pull request"
+
+
+def test_AC_010_the_documents_say_that_a_comment_records_nothing():
+    install = flat((ROOT / "docs/install.md").read_text(encoding="utf-8"))
+    assert "A review that is a comment records nothing" in install, "docs/install.md"
+    assert "the author of a pull request cannot approve it" in install and "agentic-open-pull-request" in install, "docs/install.md"
+    limits = flat((ROOT / "docs/limits.md").read_text(encoding="utf-8"))
+    assert "A line in a comment on the pull request or in its description is not named" in limits
+    assert "does not know who opened a pull request" in limits
+    assert "in a review that is not in the state its decision asks for is not reported" not in limits, "what LRV-7 changed"
+    readme = flat((ROOT / "extensions/agentic-connect/README.md").read_text(encoding="utf-8"))
+    assert "the second approval has not" not in limits and "pull request 93" in limits and "pull request 93" in readme
+    both = flat((ROOT / "docs/design/both-ways-to-record.md").read_text(encoding="utf-8"))
+    assert "a second approval on its pull request 93" in both

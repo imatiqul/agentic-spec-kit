@@ -553,7 +553,7 @@ def test_a_review_with_the_approval_line_is_mirrored_into_a_decision_record(samp
 
 @pytest.mark.parametrize("review,expect", [
     ({"reviewer": "alice", "state": "APPROVED"}, "waiting for qa"),                 # alice does not hold the role G6 needs
-    ({"reviewer": "bob", "state": "COMMENTED"}, "no review on this change"),         # a comment is not an approval
+    ({"reviewer": "bob", "state": "COMMENTED"}, "not recorded: review 91 by bob carries the line, and its state is COMMENTED"),   # a comment is not an approval; since LRV-9 the review is named
     ({"reviewer": "bob", "state": "APPROVED", "type": "Bot"}, "no review on this change"),
 ])
 def test_mirroring_creates_no_approval(sample, review, expect):
