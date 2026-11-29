@@ -50,6 +50,8 @@ services/orders/src/index.js:7: res.json({ total: formatMoney(req.body.totalCent
 
 A hit in a file that no node owns ends without the brackets. A group with no hit to show has no heading. A heading names six nodes at most, and says how many more there are.
 
+SRC-2 got a note on 2026-11-29 (`healthqcopilot-89-review.md`, HQR-11). git leaves out a file that is itself a symbolic link. A tracked file under a folder that has become a link it reads, through the link, and the search then gave lines of a file outside the project. So the kit asks where each file with a hit leads, and leaves out a hit in a file that a link leads out of the project, as SRC-9 does for a folder that is no git repository. Such a hit is not counted. git may still read such a file in order to search it; no line of it is given.
+
 ## Acceptance criteria
 
 - **AC-001** (verifies SRC-1, SRC-3): Given a copy of `fixtures/multi-app` in a temporary git repository, When `search "(cents / 100).toFixed(2)"` runs, Then the one hit is line 3 of `packages/shared-lib/src/index.js`, with its six fields and the line's text without the white space around it. With `--regex` the same text finds nothing. A line of more than 200 characters is cut to 200. An escape character in a line is given as a space, and a line that ends in CRLF is given without its carriage return.

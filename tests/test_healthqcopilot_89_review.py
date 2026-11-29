@@ -6,11 +6,15 @@ with the helpers of tests/test_mcp.py and the project of tests/test_mcp_first_wr
 in this process, so that one file can be made unreadable for one call. HQR-3 and HQR-4 take the demo's project of
 tests/test_both_ways_to_record.py, with G1 recorded from review 2 by `record --change`. For HQR-7 a link takes a log's place
 while a call runs: the stand-in for the kit's `propose` puts it there, which is the moment after the tool's own checks.
+For AC-009 the link comes later still: just before the file is opened, after the kit's own question, where only the open
+itself can refuse it.
 Run: python -m pytest tests/test_healthqcopilot_89_review.py -q
 """
 import json
 import os
 import pathlib
+import re
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -23,7 +27,7 @@ import test_changeset as tcs
 import test_connect as tc
 import test_mcp as tm
 import test_mcp_first_write as fw
-from agentic_kit import core, decision_log, demo
+from agentic_kit import core, decision_log, demo, selftest
 from agentic_kit_mcp import tools
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -473,3 +477,322 @@ def test_AC_008_the_documents_say_what_the_rule_about_links_holds_against():
                 if line.startswith("MCP-18 got a note on 2026-11-29"))
     for words in (guard, "made when a call reads the tree", "the folders above a log", confine, "HQR-8"):
         assert words in note, words
+
+
+# ── HQR-7 in one step (AC-009): a link that comes after the question, just before the open ──
+
+ONE_STEP = pytest.mark.skipif(not getattr(os, "O_NOFOLLOW", 0),
+                              reason="this system cannot open a file without following a link: there the question and the open "
+                                     "are two steps, and the tests of AC-007 run that way")
+
+
+def link_just_before_the_open(monkeypatch, path, target, to_write=None):
+    """Just before the next `os.open` of this path, a link to `target` takes the file's place: after every question the kit
+    or the tool has asked of the path by then. With `to_write`, only an open to write (True) or to read (False) counts.
+    Gives a list that holds the flags of that open once it has happened."""
+    real, aim, seen = os.open, os.path.normcase(str(path)), []
+
+    def opening(file, flags, *args, **kwargs):
+        if not seen and isinstance(file, (str, os.PathLike)) and os.path.normcase(os.fspath(file)) == aim \
+                and to_write in (None, bool(flags & (os.O_WRONLY | os.O_RDWR))):
+            seen.append(flags)
+            linked(target, path)
+        return real(file, flags, *args, **kwargs)
+    monkeypatch.setattr(os, "open", opening)
+    return seen
+
+
+@ONE_STEP
+@pytest.mark.parametrize("mode", ["w", "a"], ids=["decision_log.write", "audit_append"])
+def test_AC_009_a_writer_refuses_a_link_that_comes_just_before_its_open(tmp_path, monkeypatch, mode):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    project = tools.Project(root)
+    rel = fw.LOG if mode == "w" else fw.AUDIT
+    target = tmp_path / "outside" / rel.rsplit("/", 1)[-1]
+    target.parent.mkdir()
+    target.write_bytes((project.root / rel).read_bytes())
+    held = target.read_bytes()
+    doc = decision_log.load(project.context(), fw.NOTES)
+    seen = link_just_before_the_open(monkeypatch, project.root / rel, target)
+    with pytest.raises(core.KitError, match=f"{re.escape(rel)} is a link"):
+        if mode == "w":
+            decision_log.write(project.context(), fw.NOTES, doc)
+        else:
+            core.audit_append(project.root, fw.NOTES, {"type": "kit", "id": "test"}, "test.entry")
+    assert seen and seen[0] & os.O_NOFOLLOW, "the link came after the kit's question, and the open was asked not to follow one"
+    assert bool(seen[0] & os.O_TRUNC) == (mode == "w") and bool(seen[0] & os.O_APPEND) == (mode == "a"), "in this writer's mode"
+    assert target.read_bytes() == held, "nothing was written through the link, and nothing of the file was cut off"
+    assert os.path.islink(project.root / rel)
+
+
+@ONE_STEP
+@BOTH_LOGS
+def test_AC_009_the_snapshot_reads_nothing_through_a_link_that_comes_just_before_its_open(tmp_path, monkeypatch, rel):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    project = tools.Project(root)
+    target = tmp_path / "theirs.txt"
+    target.write_bytes(THEIRS)
+    proposed = []
+
+    def never(ctx, spec, questions, writer, **kwargs):
+        proposed.append(questions)
+        raise OSError("the disk is full")
+    seen = link_just_before_the_open(monkeypatch, project.root / rel, target, to_write=False)
+    with pytest.raises(tools.Refused) as refused:
+        tools.decision_add(project, {"spec": fw.NOTES, "question": QUESTION}, never)
+    assert seen and seen[0] & os.O_NOFOLLOW and not seen[0] & (os.O_WRONLY | os.O_RDWR), "the snapshot's read, asked not to follow a link"
+    assert f"nothing was written: {rel} is a link" in str(refused.value), str(refused.value)
+    assert proposed == [] and target.read_bytes() == THEIRS
+
+
+@ONE_STEP
+@BOTH_LOGS
+@pytest.mark.parametrize("step", ["read", "write"])
+def test_AC_009_the_rollback_follows_no_link_that_comes_just_before_its_open(tmp_path, monkeypatch, rel, step):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    project = tools.Project(root)
+    target = tmp_path / "theirs.txt"
+    target.write_bytes(THEIRS)
+    armed = []
+
+    def part_of_a_change_then_the_failure(ctx, spec, questions, writer, **kwargs):
+        with (project.root / rel).open("ab") as fh:  # the call wrote part of a change, so the rollback has something to put back
+            fh.write(b"part of a change\n")
+        armed.append(link_just_before_the_open(monkeypatch, project.root / rel, target, to_write=(step == "write")))
+        raise OSError("the disk is full")
+    with pytest.raises(tools.Refused) as refused:
+        tools.decision_add(project, {"spec": fw.NOTES, "question": QUESTION}, part_of_a_change_then_the_failure)
+    seen, said = armed[0], str(refused.value)
+    assert seen and seen[0] & os.O_NOFOLLOW and bool(seen[0] & (os.O_WRONLY | os.O_RDWR)) == (step == "write"), "the rollback's own open"
+    assert target.read_bytes() == THEIRS, "the file outside the project is as it was"
+    assert f"{rel} could not be put back as it was before the call (a link is at its path now" in said, said
+    assert "nothing was written" not in said.lower(), said
+
+
+# ── HQR-9: started by the server, the kit reads no file that leads out of the project ──
+
+NOT_YAML = f"[default]\naccess_key_id = {CANARY}-0001\nsecret = {CANARY}-0002\n"  # a parser's error would quote its second line
+
+
+def not_yaml(tmp_path):
+    target = tmp_path / "credentials"
+    target.write_text(NOT_YAML, encoding="utf-8", newline="\n")
+    return target
+
+
+def test_AC_010_no_tool_gives_a_word_of_a_decision_record_that_leads_out_of_the_project(tmp_path):
+    root = fw.project(tmp_path / "project")
+    target = not_yaml(tmp_path)
+    calls = (("specs_list", {}), ("decisions_list", {"spec": selftest.SPEC}), ("gate_status", {"spec": selftest.SPEC}),
+             ("changeset_get", {"spec": selftest.SPEC}), ("checks_run", {"ids": ["CK-GATE-RECORD"]}))
+    with tm.server(root) as client:
+        client.open()
+        before = {name: client.call(name, **arguments) for name, arguments in calls}
+        linked(target, root / core.KIT_DIR / "decisions" / selftest.SPEC / "G7.yml")
+        after = {name: client.call(name, **arguments) for name, arguments in calls}
+        client.close()
+    for name, (text, failed) in after.items():
+        assert failed is False, (name, text)
+        assert CANARY not in text, f"{name} holds a word of the file outside the project"
+    for name in ("specs_list", "changeset_get"):
+        assert after[name] == before[name], f"{name} answers as it did without the link"
+
+    def by_file(text):
+        return {row["path"].rsplit("/", 1)[-1]: row for row in json.loads(text)["decisions"]}
+    decided = by_file(after["decisions_list"][0])
+    assert "a link leads it out of the project" in decided["G7.yml"]["refused"] and "record" not in decided["G7.yml"]
+    assert {name: row for name, row in decided.items() if name != "G7.yml"} == by_file(before["decisions_list"][0]), "the other records as before"
+
+    def by_gate(text):
+        return {row["gate"]: row for row in json.loads(text)["gates"]}
+    now, then = by_gate(after["gate_status"][0]), by_gate(before["gate_status"][0])
+    assert "G7.yml leads out of the project" in now["G7"]["status"], now["G7"]
+    assert {gate: row for gate, row in now.items() if gate != "G7"} == {gate: row for gate, row in then.items() if gate != "G7"}
+    said = [json.dumps(found) for row in json.loads(after["checks_run"][0])["results"] for found in row["findings"]]
+    assert any("G7.yml" in found and "schema must be agentic-decision/1" in found for found in said), "to the check it is an empty record"
+
+
+def test_AC_010_a_file_the_reader_refuses_stops_what_would_read_it_and_nothing_else(tmp_path):
+    root = fw.project(tmp_path / "project")
+    target = not_yaml(tmp_path)
+    tasks = f"specs/{fw.NOTES}/tasks.md"
+    held = (root / tasks).read_bytes()
+    answers = []
+    with tm.server(root) as client:
+        client.open()
+        linked(target, root / tasks)
+        text, failed = client.call("spec_read", spec=fw.NOTES, file="tasks")
+        assert failed and "a link leads it out of the project" in text, text
+        answers.append(text)
+        text, failed = client.call("checks_run", ids=["CK-GATE-RECORD", "CK-PROFILE"])
+        assert failed is False, text
+        rows = {row["check"]: row for row in json.loads(text)["results"]}
+        assert f"{tasks} leads out of the project" in str(rows["CK-GATE-RECORD"]["not_run"]), rows["CK-GATE-RECORD"]
+        assert rows["CK-PROFILE"]["ok"] is True and rows["CK-PROFILE"]["not_run"] is None, "a check that reads no such file runs as before"
+        answers.append(text)
+        text, failed = client.call("changeset_get", spec=fw.NOTES)
+        assert failed and f"{tasks} leads out of the project" in text, text
+        answers.append(text)
+        text, failed = client.call("specs_list")
+        assert failed is False and {row["spec"] for row in json.loads(text)["specs"] if "gates" in row} == {selftest.SPEC, fw.NOTES}, text
+        answers.append(text)
+
+        os.unlink(root / tasks)
+        (root / tasks).write_bytes(held)
+        linked(target, root / "system-map" / "map.yml")  # a file the kit reads for every spec's row
+        text, failed = client.call("specs_list")
+        assert failed is False, text
+        rows = json.loads(text)["specs"]
+        assert rows and all("system-map/map.yml leads out of the project" in row.get("refused", "") and "gates" not in row for row in rows), rows
+        answers.append(text)
+        client.close()
+    assert not [text for text in answers if CANARY in text], "a word of the file outside the project is in an answer"
+
+
+def test_AC_010_the_reader_is_held_only_where_the_server_said_so(tmp_path, monkeypatch):
+    root = fw.project(tmp_path / "project")
+    target = not_yaml(tmp_path)
+    rel = f"specs/{fw.NOTES}/tasks.md"
+    linked(target, root / rel)
+    monkeypatch.delenv(core.CONTAINED, raising=False)
+    assert CANARY in core.Source(root).read(rel), "a person's own command reads as it did"
+    monkeypatch.setenv(core.CONTAINED, "1")  # as the server sets it for its own process when it starts
+    with monkeypatch.context() as patch:
+        opened = watching(patch, target)
+        for read in (core.Source(root).read, core.Source(root).read_bytes, core.Source(root).yaml):
+            with pytest.raises(core.Outside, match=f"{re.escape(rel)} leads out of the project"):
+                read(rel)
+        assert opened == [], "nothing outside the project is opened"
+    assert core.Source(root).read(f"specs/{fw.NOTES}/spec.md").startswith("---"), "a file in the project is read as before"
+    assert issubclass(core.Outside, core.KitError), "what catches the kit's refusals catches this one"
+
+
+def folder_link(target, path):
+    """A link to the folder `target` at `path`, in place of the folder that is there."""
+    shutil.rmtree(path)
+    linked(target, path)
+
+
+DECISIONS = f"{core.KIT_DIR}/decisions"
+NOT_LISTED = f"{DECISIONS} leads out of the project, and this process lists no folder outside it"
+
+
+def test_AC_010_the_reader_lists_no_folder_that_leads_out_of_the_project(tmp_path, monkeypatch):
+    root = fw.project(tmp_path / "project")
+    theirs = tmp_path / "theirs"
+    (theirs / selftest.SPEC).mkdir(parents=True)
+    (theirs / selftest.SPEC / f"{CANARY}.yml").write_text("schema: agentic-decision/1\n", encoding="utf-8")  # a name from outside
+    folder_link(theirs, root / DECISIONS)
+
+    def from_outside(under=""):
+        return [name for name in core.Source(root).files(under) if CANARY in name]
+    monkeypatch.delenv(core.CONTAINED, raising=False)
+    assert from_outside(DECISIONS), "a person's own command lists as it did"
+    monkeypatch.setenv(core.CONTAINED, "1")  # as the server sets it for its own process when it starts
+    for under in (DECISIONS, f"{DECISIONS}/{selftest.SPEC}"):
+        with pytest.raises(core.Outside, match=f"{re.escape(under)} leads out of the project, and this process lists no folder outside it"):
+            core.Source(root).files(under)
+    listed_now = core.Source(root).files()
+    assert f"specs/{selftest.SPEC}/spec.md" in listed_now and not from_outside(), "the project's own files are listed as before"
+
+    walk = pathlib.Path.rglob
+
+    def through_links(self, pattern):
+        """The walk as a system gives it that goes through a link to a folder, which Python's own walk here does not."""
+        for found in walk(self, pattern):
+            yield found
+            if found.is_symlink() and found.is_dir():
+                yield from walk(found, pattern)
+    monkeypatch.setattr(pathlib.Path, "rglob", through_links)
+    assert not from_outside(), "nothing under such a folder is listed, even where the walk goes through the link"
+    monkeypatch.delenv(core.CONTAINED)
+    assert from_outside(), "and the walk made here does go through it: without the server's word the names are listed"
+
+
+def test_AC_010_no_tool_gives_a_name_from_a_folder_that_leads_out_of_the_project(tmp_path):
+    root = fw.project(tmp_path / "project")
+    theirs = tmp_path / "theirs"
+    shutil.copytree(root / DECISIONS, theirs)  # the records as they were, and one name more
+    (theirs / selftest.SPEC / f"{CANARY}.yml").write_text("schema: agentic-decision/1\n", encoding="utf-8")
+    folder_link(theirs, root / DECISIONS)
+    calls = (("specs_list", {}), ("decisions_list", {"spec": selftest.SPEC}), ("gate_status", {"spec": selftest.SPEC}),
+             ("changeset_get", {"spec": selftest.SPEC}), ("checks_run", {"ids": ["CK-GATE-RECORD", "CK-PROFILE"]}))
+    with tm.server(root) as client:
+        client.open()
+        answers = {name: client.call(name, **arguments) for name, arguments in calls}
+        client.close()
+    for name, (text, failed) in answers.items():
+        assert CANARY not in text, f"{name} holds a name from the folder outside the project"
+    text, failed = answers["specs_list"]
+    rows = json.loads(text)["specs"]
+    assert failed is False and rows and all(NOT_LISTED in row.get("refused", "") and "gates" not in row for row in rows), text
+    for name in ("decisions_list", "gate_status", "changeset_get"):
+        text, failed = answers[name]
+        assert failed and NOT_LISTED in text, (name, text)
+    rows = {row["check"]: row for row in json.loads(answers["checks_run"][0])["results"]}
+    assert NOT_LISTED in str(rows["CK-GATE-RECORD"]["not_run"]), rows["CK-GATE-RECORD"]
+    assert rows["CK-PROFILE"]["ok"] is True and rows["CK-PROFILE"]["not_run"] is None, "a check that lists no such folder runs as before"
+
+
+# ── HQR-11: search gives no line of a file that a link leads out of the project ─
+
+def test_AC_012_search_gives_no_hit_in_a_file_that_a_linked_folder_leads_out_of_the_project(tmp_path):
+    root = fw.project(tmp_path / "project")
+    needle = "needle-AC-012"
+    selftest._write(root, "notes/own.md", f"{needle} in a file of the project\n")
+    selftest._write(root, "shared/far.md", f"{needle} in a file whose folder becomes a link\n")
+    tm.git(root, "add", "-A")
+    tm.git(root, "commit", "-q", "-m", "two files with the text")
+
+    def places(text):
+        return sorted((hit["path"], hit["line"]) for hit in json.loads(text)["hits"])
+    code, text = tcs.kit(root, "search", needle, "--json")
+    assert code == 0 and places(text) == [("notes/own.md", 1), ("shared/far.md", 1)], text
+
+    theirs = tmp_path / "theirs"
+    theirs.mkdir()
+    (theirs / "far.md").write_text(f"{needle} {CANARY} in a file outside the project\n", encoding="utf-8")
+    folder_link(theirs, root / "shared")  # git still tracks shared/far.md, and reads it through the link
+    code, text = tcs.kit(root, "search", needle, "--json")
+    assert code == 0 and places(text) == [("notes/own.md", 1)] and json.loads(text)["total"] == 1, text
+    assert CANARY not in text, "a person's own search gives a line of the file outside the project"
+    code, text = tcs.kit(root, "search", needle)
+    assert code == 0 and CANARY not in text and text.splitlines()[-1] == "1 hit in the files git tracks, all shown.", text
+    with tm.server(root) as client:
+        client.open()
+        text, failed = client.call("search", text=needle)
+        client.close()
+    assert failed is False and places(text) == [("notes/own.md", 1)] and json.loads(text)["total"] == 1, text
+    assert CANARY not in text, "the server's search gives a line of the file outside the project"
+
+
+# ── HQR-10: a record is kept only where its review is on the commit it names ────
+
+def test_AC_011_record_writes_anew_a_record_that_names_another_commit_than_its_review_is_on(tmp_path):
+    root = tmp_path / "commit"
+    reviewed, line, recorded = bw.project(root)
+    path, audit = root / bw.RECORD, root / core.KIT_DIR / f"audit/{bw.SPEC}.jsonl"
+    assert bw.run(root, "CK-APPROVER").ok
+    record = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert record["commit"] == reviewed != recorded
+    record["commit"] = recorded  # another commit of the repository, and the evidence is the same there
+    path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8", newline="\n")
+    assert faults(root) == [], "CK-GATE-RECORD finds nothing wrong with the record"
+    assert "the review is on a different commit from the decision" in bw.msgs(bw.run(root, "CK-APPROVER"))
+
+    code, text = tcs.kit(root, "record", "--spec", bw.SPEC, "--gate", bw.GATE, "--change", bw.CHANGE)
+    assert code == 0 and "wrote" in text and "recorded already" not in text, text
+    written = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert written["commit"] == reviewed and written["superseded"][-1]["commit"] == recorded, written
+    approver = bw.run(root, "CK-APPROVER")
+    assert approver.ok, bw.msgs(approver)
+
+    later = demo._commit(root, "the record, written anew")  # a later commit, with the same evidence
+    before = (path.read_bytes(), audit.read_bytes())
+    bw.reviews(root, lambda found: (bw.dismiss(found), found.append(demo._review(3, demo.PERSON, later, line))))
+    code, text = tcs.kit(root, "record", "--spec", bw.SPEC, "--gate", bw.GATE, "--change", bw.CHANGE)
+    assert code == 0 and "review 3 (for review 2, which was dismissed)" in text and "Nothing was written" in text, text
+    assert (path.read_bytes(), audit.read_bytes()) == before, "a later review that stands for a dismissed one is on another commit, and that is as it should be (BWR-2)"

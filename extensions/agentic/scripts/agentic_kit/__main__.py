@@ -353,7 +353,8 @@ def _recorded_already(ctx: Context, spec: str, gate: str, decision: str, digest:
     """What to say where the gate already has a record for this decision and this evidence, with the same exception, the
     same conditions and the same people in the same roles as `wanted` (who:role:ref), and each review it names still bears
     it out, as it is or through a later review that stands for it (BWR-3, PRV-3). Empty where a record has to be written,
-    and so for a record that CK-GATE-RECORD rejects, which is written anew from the reviews (HQR-3).
+    and so for a record that CK-GATE-RECORD rejects (HQR-3), or that names another commit than its review is on, as
+    CK-APPROVER asks (HQR-10): either is written anew from the reviews.
     Which of a person's equivalent reviews the record names is not compared."""
     path = ctx.src.root / KIT_DIR / "decisions" / spec / f"{gate}.yml"
     if not path.is_file():
@@ -373,7 +374,7 @@ def _recorded_already(ctx: Context, spec: str, gate: str, decision: str, digest:
     people = {(str(item).split(":", 2)[0].lower(), (str(item).split(":", 2) + ["", ""])[1]) for item in wanted or []}
     if people != {(str(ap.get("reviewer") or "").lower(), str(ap.get("role") or "")) for ap in approvals}:
         return ""
-    from .checks_gov import _review, record_faults, standing_review
+    from .checks_gov import _review, on_another_commit, record_faults, standing_review
     if record_faults(ctx, f"{KIT_DIR}/decisions/{spec}/{gate}.yml", old):
         return ""
     adapter = adapters.enforcement(ctx)
@@ -384,6 +385,8 @@ def _recorded_already(ctx: Context, spec: str, gate: str, decision: str, digest:
         review, stood = standing_review(ctx, adapter, change, review, old)
         if review is None or review.state != wanted or review.reviewer.lower() != str(ap.get("reviewer") or "").lower() \
                 or (gate, decision, digest) not in parse_approval_lines(review.body):  # its text may have been edited (PRV-11)
+            return ""
+        if on_another_commit(old, review, stood):  # CK-APPROVER rejects the record: it is written anew, with the review's commit (HQR-10)
             return ""
         said.append(f"review {review.id}" + (f" (for review {str(ap.get('review_ref')).split('#review-', 1)[-1]}, which was dismissed)" if stood else ""))
     return (f"{gate} of {spec} is recorded already for this evidence ({path.relative_to(ctx.src.root).as_posix()}), and "
