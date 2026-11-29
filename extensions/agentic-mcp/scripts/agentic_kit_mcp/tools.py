@@ -18,6 +18,7 @@ import importlib.util
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any, Callable
 
@@ -420,25 +421,82 @@ def _only_adds(ctx: Context, spec: str, rel: str, now: bytes | None) -> None:
                       "which writes the log in the kit's form.")
 
 
+#: 0 where the system cannot open a file without following a link at its path, as on Windows.
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def _own(path: Path) -> str:
+    """What is at the path itself, a link not followed: "nothing", "file" for a regular file, "link", or "other" for a
+    folder, a FIFO and the like (HQR-7)."""
+    try:
+        mode = os.lstat(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return "nothing"
+    return "link" if stat.S_ISLNK(mode) else "file" if stat.S_ISREG(mode) else "other"
+
+
+def _opened(path: Path, flags: int, mode: str):
+    """A regular file, opened without following a link at its path, and without waiting where something else took its place
+    after the caller looked: a link or a FIFO there raises OSError (HQR-6, HQR-7)."""
+    fd = os.open(path, flags | _NOFOLLOW | os.O_NONBLOCK, 0o666)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return os.fdopen(fd, mode)
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _read_own(path: Path) -> bytes:
+    """What a regular file holds. Where the system can open a file without following a link, it is opened so; elsewhere the
+    caller's look at the path and this read are two steps (HQR-7)."""
+    if not _NOFOLLOW:
+        return path.read_bytes()
+    with _opened(path, os.O_RDONLY, "rb") as handle:
+        return handle.read()
+
+
+def _write_own(path: Path, data: bytes) -> None:
+    """Make a regular file hold these bytes, or make the file where nothing is at the path, under the same rule as
+    `_read_own` (HQR-7)."""
+    if not _NOFOLLOW:
+        path.write_bytes(data)
+        return
+    with _opened(path, os.O_WRONLY | os.O_CREAT, "wb") as handle:
+        handle.truncate(0)
+        handle.write(data)
+
+
+_LINK_NOW = "a link is at its path now, and nothing is written through a link"
+
+
 def _bytes(path: Path) -> bytes | None:
-    """What a file holds, or None where nothing at all is at the path. Anything that is there and cannot be read, whether a
-    file, a folder or a link that leads nowhere, raises OSError: it is not taken for a file that is missing (HQR-2). Only a
-    regular file is opened: reading a FIFO waits for a writer (HQR-6)."""
-    if not os.path.lexists(path):
+    """What a log holds, or None where nothing at all is at its path. Anything else that is there, whether a link, a folder
+    or a FIFO, raises OSError, and so does a file that cannot be read: none is taken for a file that is missing (HQR-2).
+    Only a regular file is opened, and not through a link, wherever the link leads (HQR-6, HQR-7)."""
+    what = _own(path)
+    if what == "nothing":
         return None
-    if not path.is_file():
+    if what == "link":
+        raise OSError(errno.ELOOP, "a link", str(path))
+    if what == "other":
         raise OSError(errno.EINVAL, "not a regular file", str(path))
-    return path.read_bytes()
+    return _read_own(path)
 
 
 def _kept(root: Path, names) -> dict[str, bytes | None]:
     """What each file holds before the call, or None where nothing is there yet: what a call that fails puts back. A file
-    that is there and cannot be read could not be put back, so it is refused, and nothing is written (HQR-2)."""
+    that is there and cannot be read could not be put back, so it is refused, and nothing is written (HQR-2). So is a link,
+    wherever it leads: a log is a file of its own (HQR-7)."""
     kept = {}
     for name in names:
         try:
             kept[name] = _bytes(root / name)
         except OSError as wrong:
+            if wrong.errno == errno.ELOOP:
+                raise Refused(f"nothing was written: {name} is a link, and this tool writes a log only where it is a file of its own, "
+                              "wherever the link leads.") from None
             raise Refused(f"nothing was written: {name} is there and could not be read ({type(wrong).__name__}: "
                           f"{wrong.strerror or wrong}), so it could not be put back as it was if the call failed.") from None
     return kept
@@ -446,27 +504,30 @@ def _kept(root: Path, names) -> dict[str, bytes | None]:
 
 def _put_back(root: Path, kept: dict[str, bytes | None]) -> list[tuple[str, str]]:
     """Put each file back as it was, and give (name, why) for each that could not be (PRV-8). A file is removed only where
-    nothing was at its path before the call: the call made it (HQR-2). A path that is no longer a regular file is not opened,
-    since a FIFO would wait (HQR-6)."""
+    nothing was at its path before the call: the call made it (HQR-2). Only a regular file is opened, written or removed. A
+    link at the path, or a FIFO, a folder and the like, is left as it is and named: nothing is written through a link, and a
+    FIFO would wait (HQR-6, HQR-7)."""
     stuck = []
     for name, before in kept.items():
         path = root / name
         try:
-            if before is None:
-                if os.path.lexists(path):
-                    path.unlink()
-                continue
-            if os.path.lexists(path) and not path.is_file():
-                stuck.append((name, "it is no longer a regular file"))
-                continue
-            try:
-                same = path.read_bytes() == before
-            except OSError:
-                same = False
-            if not same:
-                path.write_bytes(before)
+            now = _own(path)
+            if now == "link":
+                stuck.append((name, _LINK_NOW))
+            elif now == "other":
+                stuck.append((name, "it is no longer a regular file" if before is not None else "what is at its path now is not a regular file"))
+            elif before is None:
+                if now == "file":
+                    path.unlink()  # the call made it; a link put in its place just now is removed itself, and not followed
+            else:
+                try:
+                    same = now == "file" and _read_own(path) == before
+                except OSError:
+                    same = False
+                if not same:
+                    _write_own(path, before)
         except OSError as wrong:
-            stuck.append((name, f"{type(wrong).__name__}: {wrong}"))
+            stuck.append((name, _LINK_NOW if wrong.errno == errno.ELOOP else f"{type(wrong).__name__}: {wrong}"))
     return stuck
 
 
