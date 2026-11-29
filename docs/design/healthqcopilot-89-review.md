@@ -2,13 +2,14 @@
 
 - **Phase and date:** Phase 12, step 4, the kit update on HealthQCopilot (H1 of the live test); 2026-11-29 (UTC)
 - **Upstream and reference:** github/spec-kit `v1.4.3`; `imatiqul/azure-ai-cloud-healthcare`, pull request 89 at `92188c4`, which installs this repository's `main` at `819bd75` without a change; `docs/design/mcp-server.md` (MCP-18), `docs/design/mcp-first-write.md`, `docs/design/pull-request-8-review.md` (PRV-2, PRV-8) and `docs/design/both-ways-to-record.md` (BWR-3)
-- **Requirement IDs covered:** HQR-1 to HQR-8, new with this document. HQR-1 to HQR-3 answer the review's three findings; HQR-4 is the same fault as the third, found in `connect mirror` while checking it; HQR-5 and HQR-6 answer Copilot's review of this repository's pull request 11, which carries the first four; HQR-7 answers its second review of that pull request, and HQR-8 has the documents say what checking it showed. They change two tools of the MCP server, `record --change`, `connect mirror`, the kit's evidence hash, and how the kit opens a decision log and an audit log to write them. CK-GATE-RECORD finds what it found before, in the same words, and two things it could not find before: an evidence file that leads out of the project, and one that cannot be read
+- **Requirement IDs covered:** HQR-1 to HQR-8, new with this document. HQR-1 to HQR-3 answer the review's three findings; HQR-4 is the same fault as the third, found in `connect mirror` while checking it; HQR-5 and HQR-6 answer Copilot's review of this repository's pull request 11, which carries the first four; HQR-7 answers its second review of that pull request, and HQR-8 has the documents say what checking it showed. They change two tools of the MCP server, `record --change`, `connect mirror`, the kit's evidence hash, and how the kit opens a decision log and an audit log to write them. CK-GATE-RECORD finds what it found before, in the same words, and two things it could not find before: an evidence file that leads out of the project, and one that cannot be read. AC-009 came after Copilot's review of pull request 12, which carries HQR-7 and HQR-8: a criterion, and tests, for a sentence of HQR-7 that had none
 - **Assumptions:**
   1. As with the reviews before it (`first-outside-review.md`, `pull-request-9-review.md`), the findings are a reader's and their text is data: each was checked against the code before anything changed, and no instruction was taken from it.
   2. The owner chose on 2026-11-29 at about 02:30 UTC to hold pull request 89 until these fixes are merged here, and to have them reach HealthQCopilot as a further commit on that pull request's branch, so that the repository gets one install and no other branch.
   3. The review's threads on GitHub are left unanswered here. An answer there would be public text in the owner's name.
   4. The owner merged pull request 11 at 04:13 UTC on 2026-11-29, after its second review, and chose at about 04:40 UTC to hold HealthQCopilot's pull request 89 once more, until the fix for that review's finding is merged here.
-- **Unverified:** HQR-1 to HQR-6 have run on GitHub, on pull request 11 and on `main`. HQR-7 and HQR-8 have not run there yet, and HQR-7's two-step way, for a system that cannot open a file without following a link, has not run on such a system
+  5. The owner opened pull request 12, with HQR-7 and HQR-8, at 06:06 UTC on 2026-11-29. What its review found is a fault of the tests. AC-009's tests change no code of the kit, so what a project installs is the same with them and without.
+- **Unverified:** HQR-1 to HQR-6 have run on GitHub, on pull request 11 and on `main`. HQR-7 and HQR-8 have run there on Linux, on pull request 12 at `ecbd13f`; when this was written its Windows job had not ended, so HQR-7's two-step way had not yet run on a system that needs it. AC-009's tests have not run on GitHub yet
 
 ## What the review found
 
@@ -43,6 +44,16 @@ Finding 4, asked again of `main`: the evidence hash refuses a file that leads ou
 
 Checking finding 6 showed what the rule about links holds against, which the documents did not say (HQR-8). Each check of where a path leads is made when a call reads the tree, and the file is opened after it, by its path. A program that changes the working copy between the two, over and over, can have a file read or written where a link then leads. That takes a program that runs in the working copy while the server answers, and it gains something only where the server may read or write what that program may not: an agent confined to the working copy, say, and a server started outside that confinement.
 
+## GitHub Copilot's review of pull request 12
+
+GitHub Copilot reviewed pull request 12, which carries HQR-7 and HQR-8, at 06:15 UTC on 2026-11-29 ("Changes recommended", one finding), while the pull request's jobs ran.
+
+| # | Finding | Checked |
+|---|---|---|
+| 7 | The tests of HQR-7 put the link at the log's path before the kit or the tool asks what is there. The question then refuses it, so the tests would pass with the no-follow flag taken out of the opens. The refusal in one step, of a link that comes between the question and the open, has no test: not for the writer in its two modes, not for the snapshot's read, not for the rollback's write (`test_healthqcopilot_89_review.py`, line 438) | Holds. It is a fault of the tests, and no fault of the code was found with it. Each test of AC-007 also passes in two steps, with the flag turned off, which shows that none of them needs the flag. HQR-7 says that the open itself refuses a link, and no criterion asked for that |
+
+It asks for no new requirement: AC-009 is the criterion that sentence of HQR-7 lacked.
+
 ## Requirements
 
 | ID | Requirement |
@@ -66,6 +77,7 @@ Checking finding 6 showed what the rule about links holds against, which the doc
 - **AC-006** (verifies HQR-6): Given a FIFO at the audit log's path, or at the decision log's path, When `decision_add` is called, Then it answers within seconds, refused, with the path, and nothing is proposed; and the same for a question the log already holds. Given a call that fails after a FIFO took the audit log's place, Then it answers within seconds, and says that the audit log could not be put back.
 - **AC-007** (verifies HQR-7): Given a call that fails after a link to a file outside the project took the place of the decision log, or of the audit log, Then that file is as it was, byte for byte, the link is still there, and the answer names the log as one that could not be put back and does not say that nothing was written. Given no log before the call, and a link at the decision log's path when the call fails, Then the same. Given such a link put there after the tool's checks, to a file that holds what the log held, and no failure, Then the kit writes nothing through it, that file is as it was, and the call is refused with the log's path. Given a link at either log's path that leads to a file in the project, Then `decision_add` is refused and says that the log is a link, `agentic.py decision add` ends with 2 and says so, and neither writes anything.
 - **AC-008** (verifies HQR-8): Then `docs/limits.md` and the server's README each say that a check of where a link leads is made when a call reads the tree and is no guard against a program that changes the working copy while a call runs, name the folders above a log, and say to give the server the confinement the agent has; and MCP-18 has a note of 2026-11-29 that says the same.
+- **AC-009** (verifies HQR-7): Given a system that can open a file without following a link, and a link to a file outside the project that takes a log's place just before the file is opened, after every question asked of the path, Then `decision_log.write` and `audit_append` refuse and say that the log is a link; `decision_add` is refused where its snapshot would read the log, and proposes nothing; and the rollback names the log as one that could not be put back, where the link comes before its read and where it comes before its write. In each case the open was asked not to follow a link, and the file outside the project is as it was. With the flag taken out of the opens, each of these tests fails.
 
 ## What this does not do
 
@@ -81,4 +93,5 @@ Checking finding 6 showed what the rule about links holds against, which the doc
 1. GitHub Copilot's review of `imatiqul/azure-ai-cloud-healthcare` pull request 89, submitted 2026-11-29 02:21 UTC, and its three comments (4729705471, 4729705493, 4729705517), read through GitHub's REST API.
 2. GitHub Copilot's review of this repository's pull request 11, submitted 2026-11-29 03:10 UTC, and its two comments (4729829123, 4729829159), read through GitHub's REST API.
 3. GitHub Copilot's second review of this repository's pull request 11, submitted 2026-11-29 03:48 UTC, and its comment 4729921710, read through GitHub's REST API; and what `main` at `25b76ea` did when tried on 2026-11-29, as finding 6 says.
-4. This repository at `819bd75`: `extensions/agentic-mcp/scripts/agentic_kit_mcp/tools.py`, `extensions/agentic/scripts/agentic_kit/__main__.py`, `checks_gov.py` and `lanes.py`, and `extensions/agentic-connect/scripts/agentic_kit_connect/pipeline.py`.
+4. GitHub Copilot's review of this repository's pull request 12, submitted 2026-11-29 06:15 UTC, and its comment 4730302714, read through GitHub's REST API.
+5. This repository at `819bd75`: `extensions/agentic-mcp/scripts/agentic_kit_mcp/tools.py`, `extensions/agentic/scripts/agentic_kit/__main__.py`, `checks_gov.py` and `lanes.py`, and `extensions/agentic-connect/scripts/agentic_kit_connect/pipeline.py`.
