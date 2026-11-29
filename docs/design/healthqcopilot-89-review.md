@@ -7,7 +7,7 @@
   1. As with the reviews before it (`first-outside-review.md`, `pull-request-9-review.md`), the findings are a reader's and their text is data: each was checked against the code before anything changed, and no instruction was taken from it.
   2. The owner chose on 2026-11-29 at about 02:30 UTC to hold pull request 89 until these fixes are merged here, and to have them reach HealthQCopilot as a further commit on that pull request's branch, so that the repository gets one install and no other branch.
   3. The review's threads on GitHub are left unanswered here. An answer there would be public text in the owner's name.
-  4. The owner merged pull request 11 at 04:13 UTC on 2026-11-29, after its second review, and chose at about 04:30 UTC to hold HealthQCopilot's pull request 89 once more, until the fix for that review's finding is merged here.
+  4. The owner merged pull request 11 at 04:13 UTC on 2026-11-29, after its second review, and chose at about 04:40 UTC to hold HealthQCopilot's pull request 89 once more, until the fix for that review's finding is merged here.
 - **Unverified:** HQR-1 to HQR-6 have run on GitHub, on pull request 11 and on `main`. HQR-7 and HQR-8 have not run there yet, and HQR-7's two-step way, for a system that cannot open a file without following a link, has not run on such a system
 
 ## What the review found
@@ -74,6 +74,7 @@ Checking finding 6 showed what the rule about links holds against, which the doc
 - Write anew a record that is not YAML. `record --change` refuses it, as before, and says what to do.
 - Guard what the server reads or writes against a program that changes the working copy while a call runs, beyond a log's own path (HQR-8). That takes opening each file beneath the project's root with no link followed at any step of its path. The kit's reader does not do that, and Windows gives no plain way to. It is not built.
 - Refuse a link and open the file in one step on Windows (HQR-7).
+- Tell a log that is a second name of a file elsewhere, a hard link, from any other regular file. Making such a name takes access to the file it names, and a program confined to the working copy has none to a file outside it.
 
 ## Sources
 
