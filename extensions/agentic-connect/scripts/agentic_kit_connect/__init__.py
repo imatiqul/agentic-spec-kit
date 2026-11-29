@@ -194,6 +194,8 @@ def cmd_connect(args) -> int:
         said = []
         for r in rows:
             state = "recorded" if r["written"] else ("waiting for " + ", ".join(r["missing"]) if r["missing"] else "ready to record (add --write)")
+            if r["missing"] and r.get("hint"):  # the holder of a role it waits for wrote a review that does not count (LRV-9)
+                state += f". {r['hint']}"
             if r.get("note"):
                 state = f"not recorded: {r['note']}"
             elif r.get("exception"):

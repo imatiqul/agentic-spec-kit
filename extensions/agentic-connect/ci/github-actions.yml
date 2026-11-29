@@ -143,7 +143,7 @@ jobs:
       - name: Mirror reviews into decision records
         run: |
           python trusted/.specify/extensions/agentic/scripts/agentic.py --root head connect mirror \
-            --base-ref "origin/$BASE" --change "pull/$PR_NUMBER" --commit "$HEAD_SHA" --write
+            --base-ref "origin/$BASE" --change "pull/$PR_NUMBER" --commit "$HEAD_SHA" --write --summary "$GITHUB_STEP_SUMMARY"
           cd head
           if [ -z "$(git status --porcelain .specify/agentic/decisions .specify/agentic/audit)" ]; then echo "nothing to record"; exit 0; fi
           git config user.name "agentic-spec-kit"

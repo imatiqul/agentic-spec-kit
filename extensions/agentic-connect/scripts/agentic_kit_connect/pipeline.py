@@ -128,9 +128,12 @@ def mirror(ctx: Context, change: str, commit: str | None, write: bool = False, m
     - with `merged`, the commit the pull request was merged as: a reviewed commit that is not in its history, as after
       a squash or a rebase. A record names that commit, and the checks of the default branch could not find it (PRV-14);
     - with `merged`, a gate that no review states and whose line is in the message of the merge commit: the row says
-      where the line is, and nothing is taken from it (LRV-3).
+      where the line is, and nothing is taken from it (LRV-3);
+    - a gate that no review states and whose line is in a review that does not count, such as a comment: the row names
+      that review, and nothing is taken from it. It comes before the message of a merge commit (LRV-9).
+    A row that waits for a role says the same in `hint`, where the holder of that role wrote such a review.
     """
-    from agentic_kit.__main__ import _evidence_files, cmd_record, stated_reviews
+    from agentic_kit.__main__ import _evidence_files, cmd_record, lines_elsewhere, stated_reviews
     adapter = adapters.enforcement(ctx)
     reviews = [r for r in adapter.reviews(change) if r.account_type == "User"]
     try:
@@ -152,7 +155,10 @@ def mirror(ctx: Context, change: str, commit: str | None, write: bool = False, m
             found = stated_reviews(ctx, spec, gate, change, digest, any_role=False, reviews=reviews)
             if not found["stated"]:
                 there = next((decision for g, decision, d in in_message if g == gate and d == digest), None)
-                if there:  # the line is there, and in the wrong place: say so, and take nothing from it (LRV-3)
+                if found["elsewhere"]:  # a person's review carries the line where it does not count: name it (LRV-9)
+                    rows.append({"spec": spec, "gate": gate, "decision": found["elsewhere"][-1][1], "missing": [], "written": False,
+                                 "approvals": [], "note": lines_elsewhere(change, found["elsewhere"])})
+                elif there:  # the line is there, and in the wrong place: say so, and take nothing from it (LRV-3)
                     rows.append(line_in_message(spec, gate, there, change, merged))
                 continue
             decision, approvals, missing = found["decision"], found["approvals"], found["missing"]
@@ -162,7 +168,8 @@ def mirror(ctx: Context, change: str, commit: str | None, write: bool = False, m
             by_hand = f"`record --spec {spec} --gate {gate} --change {change}`"
             on = sorted({r.commit for _, _, r in approvals})  # with no commit given, the one the reviews are on (BWR-5)
             if missing:
-                pass
+                if found["elsewhere"]:
+                    row["hint"] = lines_elsewhere(change, found["elsewhere"])
             elif not commit and (len(on) != 1 or not on[0]):
                 row["note"] = f"the reviews that carry the line are not on one commit ({', '.join(c[:12] or 'none' for c in on)}), and a record names one"
             elif merged and in_history(ctx, commit or on[0], merged) is False:
