@@ -8,8 +8,8 @@
   2. The owner chose on 2026-11-29 at about 02:30 UTC to hold pull request 89 until these fixes are merged here, and to have them reach HealthQCopilot as a further commit on that pull request's branch, so that the repository gets one install and no other branch.
   3. The review's threads on GitHub are left unanswered here. An answer there would be public text in the owner's name.
   4. The owner merged pull request 11 at 04:13 UTC on 2026-11-29, after its second review, and chose at about 04:40 UTC to hold HealthQCopilot's pull request 89 once more, until the fix for that review's finding is merged here.
-  5. The owner opened pull request 12, with HQR-7 and HQR-8, at 06:06 UTC on 2026-11-29. What its review found is a fault of the tests. AC-009's tests change no code of the kit, so what a project installs is the same with them and without.
-- **Unverified:** HQR-1 to HQR-6 have run on GitHub, on pull request 11 and on `main`. HQR-7 and HQR-8 have run there on Linux, on pull request 12 at `ecbd13f`; when this was written its Windows job had not ended, so HQR-7's two-step way had not yet run on a system that needs it. AC-009's tests have not run on GitHub yet
+  5. The owner opened pull request 12, with HQR-7 and HQR-8, at 06:06 UTC on 2026-11-29. What its review found is a fault of the tests. AC-009's tests change no code of the kit, so what a project installs is the same with them and without. He merged pull request 12 at 06:40 UTC, as `8e4e441`, before these tests reached him, so they come in a pull request of their own.
+- **Unverified:** HQR-1 to HQR-6 have run on GitHub, on pull request 11 and on `main`. HQR-7 and HQR-8 have run there on pull request 12 at `ecbd13f`, on Linux and on Windows, where HQR-7's two-step way ran with real links. AC-009's tests have not run on GitHub yet, and on Windows they are skipped
 
 ## What the review found
 
