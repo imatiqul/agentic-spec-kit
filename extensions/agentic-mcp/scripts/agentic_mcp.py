@@ -90,8 +90,14 @@ def main(argv=None) -> int:
         return stop(f"the kit could not be loaded ({wrong}). The agentic extension has to lie beside this one, and Python needs PyYAML")
     try:
         loaded = core.load_plugins(CORE)
+        from agentic_kit import adapters
         from agentic_kit_mcp import __version__, protocol, tools
-        listed = tools.build(root.resolve(), loaded, log, writes=tuple(dict.fromkeys(args.allow_write)))
+        # One reading of kit.yml decides what the tools say about their world, and a server that says closed holds the kit to
+        # the file adapter from here on, so that a later change of kit.yml cannot take them further (HNT-3, PNR-4).
+        remote = tools.reaches_out(tools.Project(root.resolve()))
+        if not remote:
+            os.environ[adapters.HOLD] = "file"
+        listed = tools.build(root.resolve(), loaded, log, writes=tuple(dict.fromkeys(args.allow_write)), remote=remote)
     except Exception as wrong:  # noqa: BLE001 - whatever stops the kit from loading: said in one line, and the server does not start
         return stop(f"the kit could not be loaded ({type(wrong).__name__}: {wrong})")
     os.environ["GIT_OPTIONAL_LOCKS"] = "0"  # git run for a tool leaves the index as it is, and its lock to the person at work (MCP-20)
@@ -107,7 +113,8 @@ def main(argv=None) -> int:
                              finish=tools.finish, log=log)
     writing = [tool.name for tool in listed if tool.writes]
     told = f"one of which writes: {writing[0]}, into the decision log of a spec" if writing else "read-only"
-    log(f"agentic-spec-kit MCP server {__version__}: reading {root.resolve()}, {len(listed)} tools, {told}")
+    held = " with the enforcement adapter held to file" if not remote else ""
+    log(f"agentic-spec-kit MCP server {__version__}: reading {root.resolve()}{held}, {len(listed)} tools, {told}")
     try:
         server.serve(iter(from_client.readline, b""))
     except protocol.Gone:  # the client stopped reading: there is nobody left to answer

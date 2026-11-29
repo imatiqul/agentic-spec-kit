@@ -285,8 +285,9 @@ def test_AC_001_initialize_answers_with_the_clients_revision_or_the_newest_with_
         assert [tool["name"] for tool in client.ask("tools/list")["result"]["tools"]] == expected_tools()
         code, rest = client.close()
         assert code == 0 and rest == []
-        assert client.said().splitlines() == [f"agentic-spec-kit MCP server {agentic_kit_mcp.__version__}: reading {sample.resolve()}, "
-                                              f"{len(expected_tools())} tools, read-only"]
+        # The sample names the file adapter, so the server holds the kit to it (docs/design/pull-request-9-review.md, PNR-4)
+        assert client.said().splitlines() == [f"agentic-spec-kit MCP server {agentic_kit_mcp.__version__}: reading {sample.resolve()} "
+                                              f"with the enforcement adapter held to file, {len(expected_tools())} tools, read-only"]
 
 
 def test_AC_002_the_tools_come_in_a_fixed_order_each_with_a_schema_and_the_hint_that_it_reads_only(sample):
@@ -743,7 +744,7 @@ def test_AC_015_started_inside_a_project_that_holds_the_kit_the_server_leaves_no
             if name in listed:
                 client.call(name, **arguments)
         code, _ = client.close()
-        assert code == 0 and f"reading {root.resolve()}," in client.said(), "with no --root the server reads the folder it is started in"
+        assert code == 0 and f"reading {root.resolve()} with" in client.said(), "with no --root the server reads the folder it is started in"
     after = snapshot(root, leave_out=(".git/index",))
     assert sorted(after) == sorted(name for name in before if name != ".git/index"), "a file was added: " + ", ".join(sorted(set(after) - set(before))[:5])
     assert not [name for name in after if after[name] != before[name]]

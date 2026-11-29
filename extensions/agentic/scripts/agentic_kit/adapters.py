@@ -150,6 +150,29 @@ class FileAdapter:
         return said if isinstance(said, bool) else None
 
 
+
+def pages(text: str | None, path: str):
+    """What `gh api --paginate` printed, as one value (PNR-3). gh 2.89.0 prints a list of many pages as one list; an older gh
+    prints one list for each page, one after another, and its manual promises one outer list only with `--slurp`, which an older
+    gh does not have. So several lists are joined into one, in order; one value is taken as it is; anything else is refused."""
+    found, at, text = [], 0, text or ""
+    decoder = json.JSONDecoder()
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at >= len(text):
+            break
+        try:
+            value, at = decoder.raw_decode(text, at)
+        except ValueError as exc:
+            raise KitError(f"gh api {path} printed what is not JSON: {exc}") from None
+        found.append(value)
+    if len(found) < 2:
+        return found[0] if found else None
+    if all(isinstance(value, list) for value in found):
+        return [item for value in found for item in value]
+    raise KitError(f"gh api {path} printed {len(found)} JSON values one after another, and not all of them are lists")
+
 class GitHubAdapter:
     """GitHub pull request reviews as the trust anchor, read through the `gh` CLI.
 
@@ -174,7 +197,7 @@ class GitHubAdapter:
         p = subprocess.run(["gh", "api", "--paginate", path], capture_output=True, text=True)
         if p.returncode:
             raise KitError(f"gh api {path} failed: {p.stderr.strip()[:200]}")
-        return json.loads(p.stdout or "null")
+        return pages(p.stdout, path)
 
     def _repo(self) -> str:
         if not self.repository:
@@ -414,9 +437,18 @@ class GitHubAdapter:
         return None if self._rules_unknown(rules) or prot is None else False
 
 
+#: The environment variable that holds the kit's process to one enforcement adapter (PNR-4). The MCP server sets it to `file`
+#: when it starts saying that its tools reach nothing beyond the project, so that no later change of kit.yml can make them.
+HOLD = "AGENTIC_ENFORCEMENT_HELD"
+
+
 def enforcement(ctx: Context):
     cfg = ctx.kit().get("enforcement") or {}
     name = cfg.get("adapter")
+    held = os.environ.get(HOLD)
+    if held and name != held:
+        raise KitError(f"this process is held to the {held} enforcement adapter, as the MCP server that runs it said when it started, "
+                       f"and kit.yml now names {name!r}: nothing beyond the project is asked. Start the server again")
     if name == "file":
         return FileAdapter(ctx.src)
     if name == "github":
