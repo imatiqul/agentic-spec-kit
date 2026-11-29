@@ -5,9 +5,11 @@ Nothing here talks to the network. Checks are pure functions of files, plus one 
 from __future__ import annotations
 
 import copy
+import errno
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -343,11 +345,49 @@ def entry_hash(entry: dict) -> str:
     return "sha256:" + hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+#: 0 where the system cannot open a file without following a link at its path, as on Windows.
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def refuse_link(root: Path, rel: str) -> None:
+    """Raise where a link is at the path of one of the kit's own logs (HQR-7). A decision log and an audit log are regular
+    files of the project: the kit writes neither through a link, wherever the link leads."""
+    if (Path(root) / rel).is_symlink():
+        raise KitError(f"{rel} is a link, and the kit writes a log only as a file of its own: nothing was written through it")
+
+
+def open_log(root: Path, rel: str, mode: str):
+    """Open one of the kit's own logs to write it anew ("w") or to add to it ("a"), as UTF-8 with \\n line ends, without
+    following a link at its path (HQR-7).
+
+    Where the system can open a file that way, the open itself refuses a link, so one put there after `refuse_link` asked is
+    not followed either. Where it cannot, as on Windows, the question and the open are two steps. The folders above the log
+    are opened as any path is: a link among them is followed."""
+    refuse_link(root, rel)
+    path = Path(root) / rel
+    if not NOFOLLOW:
+        return path.open(mode, encoding="utf-8", newline="\n")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | NOFOLLOW | (os.O_APPEND if mode == "a" else os.O_TRUNC), 0o666)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.EMLINK):  # a link took the place of the log after the question above
+            raise KitError(f"{rel} is a link, and the kit writes a log only as a file of its own: nothing was written through it") from None
+        raise
+    try:
+        return os.fdopen(fd, mode, encoding="utf-8", newline="\n")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def audit_append(root: Path, log: str, actor: dict, action: str, **fields: Any) -> dict:
-    """Append one entry to .specify/agentic/audit/<log>.jsonl and return it."""
+    """Append one entry to .specify/agentic/audit/<log>.jsonl and return it. A link at the log's path is refused before the
+    log is read, and the entry is not added through one (HQR-7)."""
     import datetime
-    path = Path(root) / KIT_DIR / "audit" / f"{log}.jsonl"
+    rel = f"{KIT_DIR}/audit/{log}.jsonl"
+    path = Path(root) / rel
     path.parent.mkdir(parents=True, exist_ok=True)
+    refuse_link(root, rel)
     prev, seq, start = GENESIS, 0, ""
     if path.exists():
         text = path.read_text(encoding="utf-8")
@@ -360,7 +400,7 @@ def audit_append(root: Path, log: str, actor: dict, action: str, **fields: Any) 
     entry = {"seq": seq + 1, "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
              "actor": actor, "action": action, **fields, "prev": prev}
     entry["hash"] = entry_hash(entry)
-    with path.open("a", encoding="utf-8", newline="\n") as fh:
+    with open_log(root, rel, "a") as fh:
         fh.write(start + json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n")
     return entry
 

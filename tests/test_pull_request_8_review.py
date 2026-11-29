@@ -205,14 +205,14 @@ def test_AC_008_decision_add_puts_back_both_logs_and_names_a_file_it_could_not(t
     assert tm.snapshot(root) == before, "the decision log and the audit log are both what they were"
 
     decision_log.write(selftest.context(root), tmf.NOTES, {"schema": decision_log.SCHEMA, "entries": []})
-    real = Path.write_bytes
+    real = tools._write_own  # where the rollback writes a file back, without following a link (HQR-7)
 
-    def refuses_the_log(self, data):
-        if self == log:
+    def refuses_the_log(path, data):
+        if path == log:
             raise PermissionError("the file is held open by another program")
-        return real(self, data)
+        return real(path, data)
 
-    monkeypatch.setattr(Path, "write_bytes", refuses_the_log)
+    monkeypatch.setattr(tools, "_write_own", refuses_the_log)
     with pytest.raises(tools.Refused) as said:
         tools.decision_add(tools.Project(root), {"spec": tmf.NOTES, "question": tmf.ASKED}, fails_part_of_the_way)
     assert f"{tmf.LOG} could not be put back" in str(said.value) and "nothing was written" not in str(said.value), str(said.value)

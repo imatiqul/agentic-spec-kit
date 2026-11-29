@@ -4,7 +4,8 @@ docs/design/healthqcopilot-89-review.md).
 Each test is named after the acceptance criterion it proves. For HQR-1 the MCP server is started as a client starts it,
 with the helpers of tests/test_mcp.py and the project of tests/test_mcp_first_write.py. For HQR-2 `decision_add` is called
 in this process, so that one file can be made unreadable for one call. HQR-3 and HQR-4 take the demo's project of
-tests/test_both_ways_to_record.py, with G1 recorded from review 2 by `record --change`.
+tests/test_both_ways_to_record.py, with G1 recorded from review 2 by `record --change`. For HQR-7 a link takes a log's place
+while a call runs: the stand-in for the kit's `propose` puts it there, which is the moment after the tool's own checks.
 Run: python -m pytest tests/test_healthqcopilot_89_review.py -q
 """
 import json
@@ -78,14 +79,21 @@ def test_AC_001_a_decision_log_that_a_link_leads_out_of_the_project_is_not_read(
 # ── HQR-2: decision_add reads both logs first, and removes only what it made ────
 
 def unreadable(monkeypatch, path):
-    """Reading this one file fails, as reading a file that another program holds open can on Windows."""
-    held, read = os.path.normcase(str(path)), pathlib.Path.read_bytes
+    """Reading this one file fails, as reading a file that another program holds open can on Windows: for the kit's reader,
+    and for the server's own read of a log, which follows no link (HQR-7)."""
+    held, read, own = os.path.normcase(str(path)), pathlib.Path.read_bytes, tools._read_own
 
     def refusing(self):
         if os.path.normcase(str(self)) == held:
             raise PermissionError(13, "Permission denied", str(self))
         return read(self)
+
+    def refusing_own(file):
+        if os.path.normcase(str(file)) == held:
+            raise PermissionError(13, "Permission denied", str(file))
+        return own(file)
     monkeypatch.setattr(pathlib.Path, "read_bytes", refusing)
+    monkeypatch.setattr(tools, "_read_own", refusing_own)
 
 
 def both(root):
@@ -341,3 +349,127 @@ def test_AC_006_a_fifo_at_a_log_s_path_is_refused_without_being_opened(tmp_path)
     assert ended is not None, "the rollback was still waiting on the FIFO after 10 seconds"
     said = str(ended.get("raised"))
     assert f"{fw.AUDIT} could not be put back as it was before the call (it is no longer a regular file)" in said, said
+
+
+# ── HQR-7: no log is written, and none is put back, through a link ──────────────
+
+BOTH_LOGS = pytest.mark.parametrize("rel", [fw.LOG, fw.AUDIT], ids=["decision-log", "audit-log"])
+THEIRS = b"a file of the person's own, outside the project\n"
+
+
+@pytest.fixture(params=["one-step", "two-steps"])
+def way(request, monkeypatch):
+    """Each test of HQR-7 runs both ways: as this system opens a file, which on Linux and macOS refuses a link in the open
+    itself, and in two steps, the question and then the open, as on a system that cannot open a file so (Windows)."""
+    if request.param == "two-steps":
+        monkeypatch.setattr(core, "NOFOLLOW", 0, raising=False)  # raising=False: on code without the switch the test still runs
+        monkeypatch.setattr(tools, "_NOFOLLOW", 0, raising=False)
+    return request.param
+
+
+def linked(target, path):
+    """A link to `target` at `path`, in place of what is there. Where the system makes no link, the test is skipped."""
+    if os.path.lexists(path):
+        os.unlink(path)
+    try:
+        os.symlink(target, path)
+    except (OSError, NotImplementedError) as wrong:
+        pytest.skip(f"this system would not make a link ({wrong}), so no link could take a log's place")
+
+
+def other_log(rel):
+    return fw.AUDIT if rel == fw.LOG else fw.LOG
+
+
+@BOTH_LOGS
+def test_AC_007_the_rollback_writes_through_no_link_and_names_the_log(tmp_path, rel, way):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    target = tmp_path / "theirs.txt"
+    target.write_bytes(THEIRS)
+    other = (root / other_log(rel)).read_bytes()
+
+    def a_link_then_the_failure(ctx, spec, questions, writer, **kwargs):  # while the call runs, a link takes the log's place
+        linked(target, root / rel)
+        raise OSError("the disk is full")
+    with pytest.raises(tools.Refused) as refused:
+        tools.decision_add(tools.Project(root), {"spec": fw.NOTES, "question": QUESTION}, a_link_then_the_failure)
+    said = str(refused.value)
+    assert target.read_bytes() == THEIRS, "the file outside the project is as it was: nothing is written through the link"
+    assert os.path.islink(root / rel), "the link is left as it is"
+    assert f"{rel} could not be put back as it was before the call (a link is at its path now" in said, said
+    assert "nothing was written" not in said.lower(), said
+    assert (root / other_log(rel)).read_bytes() == other, "the other log is as it was"
+
+
+def test_AC_007_a_link_where_no_log_was_is_left_and_named(tmp_path, way):
+    root = fw.project(tmp_path / "project")  # no decision log and no audit log yet
+    target = tmp_path / "theirs.txt"
+    target.write_bytes(THEIRS)
+
+    def a_link_then_the_failure(ctx, spec, questions, writer, **kwargs):
+        linked(target, root / fw.LOG)
+        raise OSError("the disk is full")
+    with pytest.raises(tools.Refused) as refused:
+        tools.decision_add(tools.Project(root), {"spec": fw.NOTES, "question": QUESTION}, a_link_then_the_failure)
+    said = str(refused.value)
+    assert target.read_bytes() == THEIRS and os.path.islink(root / fw.LOG), "the call did not make the link, and does not remove it"
+    assert f"{fw.LOG} could not be put back as it was before the call (a link is at its path now" in said, said
+    assert "nothing was written" not in said.lower() and not (root / fw.AUDIT).exists(), said
+
+
+@BOTH_LOGS
+def test_AC_007_the_kit_writes_no_log_through_a_link_put_there_after_the_checks(tmp_path, rel, way):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    target = tmp_path / "outside" / rel.rsplit("/", 1)[-1]
+    target.parent.mkdir()
+    target.write_bytes((root / rel).read_bytes())  # what the log held: a log the kit can read, so only the link stops it
+    held, other = target.read_bytes(), (root / other_log(rel)).read_bytes()
+
+    def a_link_then_the_kit_s_own_write(ctx, spec, questions, writer, **kwargs):  # after the tool's checks, and no failure
+        linked(target, root / rel)
+        return decision_log.propose(ctx, spec, questions, writer, **kwargs)
+    with pytest.raises((tools.Refused, core.KitError)) as refused:
+        tools.decision_add(tools.Project(root), {"spec": fw.NOTES, "question": QUESTION}, a_link_then_the_kit_s_own_write)
+    said = str(refused.value)
+    assert target.read_bytes() == held, "the kit wrote nothing through the link"
+    assert f"{rel} is a link" in said and "nothing was written through it" in said, said
+    assert (root / other_log(rel)).read_bytes() == other, "and the other log is as it was"
+
+
+@BOTH_LOGS
+def test_AC_007_a_link_at_a_log_s_path_is_refused_wherever_it_leads(tmp_path, rel, way):
+    root = fw.project(tmp_path / "project")
+    first_entry(root)
+    moved = root / (rel + ".kept")  # a file in the project, and the log's path a link to it
+    os.replace(root / rel, moved)
+    linked(moved.name, root / rel)
+    assert (root / rel).read_bytes() == moved.read_bytes(), "the link leads to a file in the project"
+    held, other = moved.read_bytes(), (root / other_log(rel)).read_bytes()
+
+    with pytest.raises(tools.Refused) as refused:
+        tools.decision_add(tools.Project(root), {"spec": fw.NOTES, "question": QUESTION}, decision_log.propose)
+    assert f"nothing was written: {rel} is a link" in str(refused.value) and "wherever the link leads" in str(refused.value), str(refused.value)
+    assert moved.read_bytes() == held and (root / other_log(rel)).read_bytes() == other
+
+    code, text = tcs.kit(root, "decision", "add", "--spec", fw.NOTES, "--title", QUESTION)  # a person's command is held to it too
+    assert code == 2 and f"{rel} is a link" in text and "Nothing was written." in text, text
+    assert moved.read_bytes() == held and (root / other_log(rel)).read_bytes() == other, "neither wrote anything"
+    with pytest.raises(core.KitError, match="is a link"):
+        core.open_log(root, rel, "a")
+
+
+# ── HQR-8: the documents say what the rule about links holds against ────────────
+
+def test_AC_008_the_documents_say_what_the_rule_about_links_holds_against():
+    guard = "no guard against a program that changes the working copy while a call runs"
+    confine = "give the server the confinement the agent has"
+    for rel in ("docs/limits.md", "extensions/agentic-mcp/README.md"):
+        text = " ".join((ROOT / rel).read_text(encoding="utf-8").split())
+        for words in (guard, "made when a call reads the tree", "the folders above a log", confine):
+            assert words in text, (rel, words)
+    note = next(line for line in (ROOT / "docs" / "design" / "mcp-server.md").read_text(encoding="utf-8").splitlines()
+                if line.startswith("MCP-18 got a note on 2026-11-29"))
+    for words in (guard, "made when a call reads the tree", "the folders above a log", confine, "HQR-8"):
+        assert words in note, words
