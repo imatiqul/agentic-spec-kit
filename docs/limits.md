@@ -275,6 +275,25 @@ What it still does not do:
 - **The kit does not know who opened a pull request.** Its adapter reads who wrote the commits. So where a comment carries the line, it says what to do if the reviewer opened the pull request, and cannot say that they did. `agentic-checks` ran after the comment on pull request 92 and said nothing of it: the checks judge records, and do not read the reviews of a gate that has no record.
 - **The job `mirror`, which pushes records onto the pull request, has still not run.** On pull request 93 the records were written with `connect mirror --change`, by hand, and pushed by the owner.
 
+## Found by the MCP server's setup on the reference repository, 2026-12-01
+
+On 2026-11-29 and 2026-12-01 the reference repository took the kit's MCP server as the server's README says, in pull requests 95 and 96, and on 2026-12-01 a coding agent used it. `docs/design/mcp-setup-checks.md` has what was seen and what changed (MSC-1 to MSC-5).
+
+What it showed:
+
+- **The client files failed `CK-PATH-DIFF`.** On pull request 96, and on the run of its merge, `.mcp.json` and `.vscode/mcp.json` changed while a spec there was worked through work items, and no work item declared them. Now, where `CK-TOOL-ALLOWLIST` runs, `CK-PATH-DIFF` leaves the files that check reads to it. A commit for a work item that changes one of them still fails `CK-PATH-DIFF`, and in Lite they stay with the work items.
+- **The allowlist took any text as the one who allowed a server.** `CK-TOOL-ALLOWLIST` asked only that `reviewed_by` be there: an e-mail address passed, and so did the README's placeholder `<person>`. Now `reviewed_by` has to be the id of a person of `roles.yml`, as that file stands on the base branch.
+
+What ran:
+
+- **GitHub Copilot, in VS Code on Windows, called `decision_add`.** VS Code started the server on the owner's machine from the reference repository's configuration, and Copilot added a question to the decision log of spec 020 there, as a proposal of `agentic-mcp`, with a line in the audit log. The owner merged both as pull request 97. It is the first client other than the official one for Python to run against the server, and the first time the server ran on a person's Windows machine.
+
+What it still does not do:
+
+- **It does not ask which role allows a server.** Any person of `roles.yml` may be named under `reviewed_by`.
+- **It does not know whether the person named reviewed the server.** The name is what the change says. The review of the change that brings the allowlist is where a person shows that they allowed it.
+- **Claude Code and Cursor have not been run against the server**, and whether GitHub Copilot called the tools that read, and what they answered, was not looked at.
+
 ## Never run
 
 As of 2026-11-22 none of the following has happened, so everything that depends on it is unproven:
