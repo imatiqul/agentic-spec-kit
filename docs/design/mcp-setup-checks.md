@@ -2,7 +2,7 @@
 
 - **Phase and date:** Phase 12, after stage H3 of the live test on HealthQCopilot; 2026-12-01 (UTC)
 - **Upstream and reference:** github/spec-kit `v1.4.3`; `extensions/agentic-team` (AGT-10, AGT-20); `extensions/agentic-mcp/README.md`; `docs/design/mcp-server.md` (MCP-21); `imatiqul/azure-ai-cloud-healthcare`, pull requests 95 to 97
-- **Requirement IDs covered:** MSC-1 to MSC-5, new with this document. They change two checks, `CK-PATH-DIFF` and `CK-TOOL-ALLOWLIST`, and the documents of the MCP server's setup and of what has run against it. MCP-21 and AC-021 of `docs/design/mcp-server.md` change with MSC-5. No other check, no command and no tool of the server changes
+- **Requirement IDs covered:** MSC-1 to MSC-7, new with this document; MSC-6 and MSC-7 were added the same day, after GitHub Copilot's review of pull request 15. They change two checks, `CK-PATH-DIFF` and `CK-TOOL-ALLOWLIST`, and the documents of the MCP server's setup and of what has run against it. MCP-21 and AC-021 of `docs/design/mcp-server.md` change with MSC-5. No other check, no command and no tool of the server changes
 - **Assumptions:**
   1. On 2026-12-01 at 02:18 UTC the owner said yes to both changes of the checks, as I had described them: `CK-PATH-DIFF` leaves out the MCP client files that `CK-TOOL-ALLOWLIST` governs, and `reviewed_by` has to name a person in the roles file.
   2. "A person in the roles file" is the `id` of an entry under `people` in `.specify/agentic/roles.yml`, whatever roles that person holds. Which role may allow a server is not asked: the owner did not ask for it, and the kit names no such role today.
@@ -45,6 +45,23 @@ On 2026-11-29 and 2026-12-01 the reference repository took the kit's MCP server 
 - **AC-005** (verifies MSC-3, MSC-4): Then the setup command and the README of the MCP server, and the comment of the allowlist's skeleton, say that `reviewed_by` is an id in `roles.yml`; and `docs/limits.md` says that the role is not asked, and what the reference repository showed.
 - **AC-006** (verifies MSC-5): Then the README of the MCP server no longer says that no MCP client has been run against it, or that only the kit's own tests have started it on Windows; it, the kit's README and `docs/limits.md` say that GitHub Copilot in VS Code called `decision_add` on Windows on 2026-12-01, and that Claude Code has not been run against the server.
 
+## Added the same day, after GitHub Copilot's review of pull request 15
+
+GitHub Copilot reviewed this change on 2026-12-01 at 03:28 UTC and found two faults in it (source 4).
+
+1. **A name that is no person could reach the base branch, and then block the change that mends it.** Where the base branch has an allowlist, `CK-TOOL-ALLOWLIST` read the allowlist from there alone, the names under `reviewed_by` with it. So a change that adds an entry for a server no client starts yet, the first of the two steps the server's README asks for, was never asked who allowed it. Once merged, the entry was on the base branch, and every later run failed on it: the change that brings the server's client files, and the change that puts a person's id in its place, whose own allowlist was never read.
+2. **A file that `kit.yml` adds under `team.tools.files` counted only in the spelling git gives a changed file.** Written as `./tools/agents-mcp.json`, `CK-TOOL-ALLOWLIST` read it, and `CK-PATH-DIFF` still failed on `tools/agents-mcp.json`, the name git gave it.
+
+| ID | Requirement |
+|---|---|
+| MSC-6 | `CK-TOOL-ALLOWLIST` judges the allowlist as the change brings it: that it is a mapping with its schema, that each entry has a name, a `reviewed_by` and a `reason`, and that each name under `reviewed_by` is a person of `roles.yml` (MSC-2). Which servers may run, and how each is launched, is still read from the allowlist on the base branch where it has one (AGT-20). So an entry whose `reviewed_by` names no person fails on the change that brings it, even where no client starts that server yet; and a change that puts a person in place of such a name on the base branch passes. |
+| MSC-7 | The files that `kit.yml` adds under `team.tools.files` are paths from the project's root, taken in the form git gives a changed file: a leading `./`, a `\` between parts and a doubled `/` do not count. `CK-TOOL-ALLOWLIST` reads them so, and `CK-PATH-DIFF` leaves them out so (MSC-1). |
+
+- **AC-007** (verifies MSC-6): Given a base branch with an allowlist, When a change adds an entry whose `reviewed_by` names no person, for a server that no client starts, Then `CK-TOOL-ALLOWLIST` fails it and names the server and the name. Given a base branch whose entry names no person, When a change puts a person's id in its place, Then the check passes. Given a change that adds a server and its entry together, Then the server is still not on the allowlist.
+- **AC-008** (verifies MSC-7): Given `team.tools.files` that names `./tools/agents-mcp.json`, or `tools\agents-mcp.json`, Then `CK-PATH-DIFF` leaves out `tools/agents-mcp.json` in a change with a spec in flight, and `CK-TOOL-ALLOWLIST` reads the servers that file names, under that name.
+
+Where the allowlist on the base branch cannot be read, no server may run, as before: a configured server fails until the change that mends that file is merged. MSC-6 does not change that.
+
 ## What this does not do
 
 - It does not ask which role allows a server. Any person of `roles.yml` may be named.
@@ -63,3 +80,4 @@ On 2026-11-29 and 2026-12-01 the reference repository took the kit's MCP server 
 1. `imatiqul/azure-ai-cloud-healthcare`: pull requests 95 and 96, merged on 2026-11-29 at 22:56 UTC and on 2026-12-01 at 01:33 UTC, and the runs of `agentic-checks` on pull request 96 (46324600758) and on `main` after its merge (46554350789), read through the GitHub REST API on 2026-12-01.
 2. This repository at `eee22a0`: `extensions/agentic-team/scripts/agentic_kit_team/checks_team.py` (`CK-PATH-DIFF`, `EXEMPT`) and `tools.py` (`CK-TOOL-ALLOWLIST`, `CONFIG_FILES`), `extensions/agentic-mcp/README.md`, `extensions/agentic-mcp/commands/setup.md` and `docs/design/mcp-server.md` (MCP-21, AC-021).
 3. The reference repository's pull request 97, read through the GitHub REST API on 2026-12-01: the entry D-002 of `specs/020-repository-hygiene/decision-log.yml`, proposed by `agentic-mcp`, and the line of the audit log written with it at 02:01:23 UTC. And what the owner pasted from his machine that day: the log of VS Code, in which the server was running from 01:36 UTC, and the answer of GitHub Copilot, which named the entry it had added.
+4. GitHub Copilot's review of this repository's pull request 15, at `01e42a1`: its threads 4748868274 and 4748868316, read through the GitHub REST API on 2026-12-01.
