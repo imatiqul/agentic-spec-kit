@@ -61,7 +61,7 @@ Then the configuration of the MCP client. For a client that reads `.mcp.json` in
 }
 ```
 
-- `reviewed_by` is the id under which the person who allowed the server is listed in `.specify/agentic/roles.yml`, as that file stands on the base branch. `CK-TOOL-ALLOWLIST` fails any other name, such as an e-mail address or `<person>`.
+- `reviewed_by` is the id under which the person who allowed the server is listed in `.specify/agentic/roles.yml`, as that file stands on the base branch. `CK-TOOL-ALLOWLIST` fails any other name, such as an e-mail address or `<person>`, on the change that brings it.
 - `CK-TOOL-ALLOWLIST` compares the two word for word: the same `command`, the same `args`. Change one and the other has to follow. It is asked of Standard and Regulated projects, and reads the server from eight configuration files (`extensions/agentic-team/README.md`); `.vscode/mcp.json` keeps its servers under `servers`.
 - Both paths are written from the project folder. Whether a client starts a project's servers in that folder has not been tried here. Where it does not, write both paths in full, in both entries alike.
 - Where `python` is not the Python that has PyYAML, name the one that is, in both entries alike.

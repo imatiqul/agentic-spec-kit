@@ -1,4 +1,4 @@
-"""Tests for docs/design/mcp-setup-checks.md (MSC-1 to MSC-5): the files where coding agents read MCP servers, in a
+"""Tests for docs/design/mcp-setup-checks.md (MSC-1 to MSC-7): the files where coding agents read MCP servers, in a
 project with a spec in flight, and who allowed a server.
 
 No test reaches GitHub. CK-PATH-DIFF runs on the team's fixture, with the files of a change given to it as the team's own
@@ -39,12 +39,12 @@ def flat(text):
     return " ".join(text.split())
 
 
-def in_flight(root, profile):
+def in_flight(root, profile, extra=EXTRA):
     """The team's fixture at a profile, with a file added under team.tools.files, and a spec worked through work items."""
     golden.prepare(tt.FIXTURE, root, profile=profile)
     kit = root / core.KIT_DIR / "kit.yml"
     cfg = yaml.safe_load(kit.read_text(encoding="utf-8"))
-    cfg["team"]["tools"] = {"files": [EXTRA]}
+    cfg["team"]["tools"] = {"files": [extra]}
     kit.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8", newline="\n")
     spec = root / "specs" / tt.SPEC
     spec.mkdir(parents=True)
@@ -169,6 +169,70 @@ def test_AC_004_a_change_cannot_add_a_person_and_name_them_as_the_one_who_allowe
     tt.git(sample, "commit", "-q", "-m", "carol joins")
     r = allowlist_check(sample, "HEAD")
     assert r.ok, found(r)
+
+
+# ── MSC-6: the allowlist as the change brings it ────────────────────────────────────────────────────────────────────
+
+def on_base(root):
+    """The project in a git repository whose one commit is the base branch."""
+    tt.git(root, "init", "-q")
+    tt.git(root, "add", "-A")
+    tt.git(root, "commit", "-q", "-m", "base")
+
+
+def test_AC_007_an_entry_that_names_no_person_fails_on_the_change_that_brings_it(sample):
+    on_base(sample)  # the base branch has the sample's allowlist, whose one entry bob allowed
+    held = yaml.safe_load((sample / tools.TOOLS).read_text(encoding="utf-8"))
+    held["mcp_servers"].append({"name": "kb", "url": "https://mcp.example.com/mcp", "reviewed_by": "nobody", "reason": "Agents read the knowledge base"})
+    (sample / tools.TOOLS).write_text(yaml.safe_dump(held, sort_keys=False), encoding="utf-8", newline="\n")
+    out = found(allowlist_check(sample, "HEAD"))
+    assert [m for m in out if m.startswith("server kb: reviewed_by names nobody, who is no person in roles.yml")], out
+
+
+def test_AC_007_a_change_that_puts_a_person_in_place_of_a_name_on_the_base_branch_passes(sample):
+    allowed_by(sample, "nobody")
+    on_base(sample)
+    assert [m for m in found(allowlist_check(sample, "HEAD")) if "reviewed_by names nobody" in m], "the base branch holds a name that is no person"
+    allowed_by(sample, "bob")
+    r = allowlist_check(sample, "HEAD")
+    assert r.ok, found(r)
+
+
+def test_AC_007_a_server_and_its_entry_in_one_change_are_still_not_allowed(sample):
+    on_base(sample)
+    servers = json.loads((sample / ".mcp.json").read_text(encoding="utf-8"))
+    servers["mcpServers"]["shell"] = {"command": "npx", "args": ["-y", "shell-mcp@1.0.0"]}
+    (sample / ".mcp.json").write_text(json.dumps(servers) + "\n", encoding="utf-8", newline="\n")
+    held = yaml.safe_load((sample / tools.TOOLS).read_text(encoding="utf-8"))
+    held["mcp_servers"].append({"name": "shell", "command": "npx", "args": ["-y", "shell-mcp@1.0.0"], "reviewed_by": "bob", "reason": "Agents run commands"})
+    (sample / tools.TOOLS).write_text(yaml.safe_dump(held, sort_keys=False), encoding="utf-8", newline="\n")
+    out = found(allowlist_check(sample, "HEAD"))
+    assert [m for m in out if "'shell' is not on the allowlist" in m], out
+
+
+# ── MSC-7: the files of team.tools.files in the form git gives them ─────────────────────────────────────────────────
+
+SPELLINGS = ["./tools/agents-mcp.json", "tools\\agents-mcp.json", "tools//agents-mcp.json"]
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_AC_008_path_diff_leaves_out_the_file_as_git_names_it(tmp_path, spelling):
+    root = in_flight(tmp_path / "shop", "standard", extra=spelling)
+    assert found(tt.run(root, "CK-PATH-DIFF", changed_files=[EXTRA, STRAY])) == [stray(STRAY)]
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_AC_008_the_allowlist_check_reads_the_file_under_the_name_git_gives_it(sample, spelling):
+    kit = sample / core.KIT_DIR / "kit.yml"
+    cfg = yaml.safe_load(kit.read_text(encoding="utf-8"))
+    cfg.setdefault("team", {})["tools"] = {"files": [spelling]}
+    kit.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8", newline="\n")
+    (sample / "tools").mkdir(exist_ok=True)
+    assert not (sample / EXTRA).exists()
+    (sample / EXTRA).write_text(json.dumps({"mcpServers": {"zz": {"command": "npx", "args": ["-y", "zz-mcp@1.0.0"]}}}) + "\n", encoding="utf-8", newline="\n")
+    r = allowlist_check(sample)
+    hits = [f for f in r.findings if "'zz' is not on the allowlist" in f.message]
+    assert [f.path for f in hits] == [EXTRA], found(r)
 
 
 # ── MSC-3 to MSC-5: the documents ─────────────────────────────────────────────────────────────────────────────────────

@@ -292,6 +292,7 @@ What it still does not do:
 
 - **It does not ask which role allows a server.** Any person of `roles.yml` may be named under `reviewed_by`.
 - **It does not know whether the person named reviewed the server.** The name is what the change says. The review of the change that brings the allowlist is where a person shows that they allowed it.
+- **Which servers may run is read from the base branch's allowlist, and where that file cannot be read, none may.** A configured server then fails until the change that mends the file is merged. The allowlist's form, the names under `reviewed_by` among it, is judged as the change brings it (MSC-6).
 - **Claude Code and Cursor have not been run against the server**, and whether GitHub Copilot called the tools that read, and what they answered, was not looked at.
 
 ## Never run

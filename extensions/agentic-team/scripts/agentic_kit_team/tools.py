@@ -10,6 +10,7 @@ has no allowlist yet, the one a change brings counts for the servers the base br
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 
 from agentic_kit.core import KIT_DIR, PROFILES, Context, KitError, Result, check
@@ -63,8 +64,14 @@ def asked(ctx: Context) -> bool:
 def client_files(ctx: Context) -> dict[str, str]:
     """The files coding agents read MCP servers from, and the key that holds them: the eight the kit knows, and those that
     `kit.yml` adds under `team.tools.files`. CK-PATH-DIFF leaves these to this check where it is asked (MSC-1)."""
-    extra = {str(f): "mcpServers" for f in ((ctx.kit().get("team") or {}).get("tools") or {}).get("files") or []}
+    extra = {_from_root(f): "mcpServers" for f in ((ctx.kit().get("team") or {}).get("tools") or {}).get("files") or []
+             if str(f).strip()}
     return {**CONFIG_FILES, **extra}
+
+
+def _from_root(path) -> str:
+    """A path from the project's root in the form git gives a changed file: no `./`, `/` between parts (MSC-7)."""
+    return posixpath.normpath(str(path).strip().replace("\\", "/"))
 
 
 def configured(ctx: Context) -> tuple[list[dict], list[tuple[str, str]]]:
@@ -107,9 +114,19 @@ def on_base(ctx: Context) -> set[tuple] | None:
 
 
 def allowlist(ctx: Context) -> tuple[dict[str, dict] | None, list[str]]:
+    """The servers that may run, by name, and what is wrong with the allowlist. Which servers may run is read from the base
+    branch where it has an allowlist (AGT-20); the allowlist's form is judged as the change brings it (MSC-6), so that a
+    name that is no person fails on the change that brings it, and a change that mends one passes."""
     holder = ctx.trusted if ctx.trusted.exists(TOOLS) else ctx.src
     if not holder.exists(TOOLS):
         return None, []
+    allowed, problems = _read_allowlist(ctx, holder)
+    if holder is not ctx.src and ctx.src.exists(TOOLS):
+        problems = _read_allowlist(ctx, ctx.src)[1]
+    return allowed, problems
+
+
+def _read_allowlist(ctx: Context, holder) -> tuple[dict[str, dict], list[str]]:
     data = holder.yaml(TOOLS)
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         return {}, [f"must be a mapping with schema {SCHEMA}"]
