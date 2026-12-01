@@ -277,7 +277,7 @@ What it still does not do:
 
 ## Found by the MCP server's setup on the reference repository, 2026-12-01
 
-On 2026-11-29 and 2026-12-01 the reference repository took the kit's MCP server as the server's README says, in pull requests 95 and 96, and on 2026-12-01 a coding agent used it. `docs/design/mcp-setup-checks.md` has what was seen and what changed (MSC-1 to MSC-5).
+On 2026-11-29 and 2026-12-01 the reference repository took the kit's MCP server as the server's README says, in pull requests 95 and 96, and on 2026-12-01 a coding agent used it. `docs/design/mcp-setup-checks.md` has what was seen and what changed (MSC-1 to MSC-7).
 
 What it showed:
 
