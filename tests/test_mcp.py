@@ -945,7 +945,7 @@ def test_AC_021_the_two_entries_of_the_readme_pass_the_allowlist_check_and_start
     before = yaml.safe_load(allowlist.read_text(encoding="utf-8"))
     not_listed = core.run_check("CK-TOOL-ALLOWLIST", selftest.context(root))
     assert [finding.message for finding in not_listed.findings if "'agentic-spec-kit' is not on the allowlist" in finding.message], not_listed.as_dict()
-    before["mcp_servers"].append({**entry, "reviewed_by": "pat", "reason": "Agents ask the kit where a gate stands"})
+    before["mcp_servers"].append({**entry, "reviewed_by": "bob", "reason": "Agents ask the kit where a gate stands"})
     allowlist.write_text(yaml.safe_dump(before, sort_keys=False), encoding="utf-8", newline="\n")
     assert core.run_check("CK-TOOL-ALLOWLIST", selftest.context(root)).ok
 
@@ -953,7 +953,8 @@ def test_AC_021_the_two_entries_of_the_readme_pass_the_allowlist_check_and_start
     with server(command=[sys.executable, *started["args"]], cwd=shop) as client:
         assert client.open()["serverInfo"]["name"] == "agentic-spec-kit"
         assert [row["spec"] for row in json.loads(client.call("specs_list")[0])["specs"]] == [demo.SPEC]
-    for sentence in ("No MCP client has been run against this server", "On Windows only the kit's own tests have started it", "a person writes both"):
+    for sentence in ("One MCP client has been run against this server: GitHub Copilot", "on the owner's Windows machine",
+                     "Claude Code and Cursor have not been run against it", "a person writes both"):
         assert sentence in readme, sentence
     assert tools.NOTICE in readme and "/speckit.agentic-mcp.setup" in readme
 

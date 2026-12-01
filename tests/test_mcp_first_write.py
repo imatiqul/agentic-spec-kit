@@ -225,10 +225,10 @@ def test_AC_006_the_readmes_second_pair_of_entries_turns_the_tool_on_and_passes_
     servers["mcpServers"][name] = started
     client_file.write_text(json.dumps(servers, indent=2) + "\n", encoding="utf-8", newline="\n")
     held = yaml.safe_load(allowlist.read_text(encoding="utf-8"))
-    held["mcp_servers"].append({**entry, "args": [tm.INSTALLED, "--root", "."], "reviewed_by": "pat", "reason": "Agents ask where a gate stands"})
+    held["mcp_servers"].append({**entry, "args": [tm.INSTALLED, "--root", "."], "reviewed_by": "bob", "reason": "Agents ask where a gate stands"})
     allowlist.write_text(yaml.safe_dump(held, sort_keys=False), encoding="utf-8", newline="\n")
     assert not core.run_check("CK-TOOL-ALLOWLIST", selftest.context(root)).ok, "the read-only entry does not let the option through"
-    held["mcp_servers"][-1] = {**entry, "reviewed_by": "pat", "reason": "Agents leave the questions they meet in the decision log"}
+    held["mcp_servers"][-1] = {**entry, "reviewed_by": "bob", "reason": "Agents leave the questions they meet in the decision log"}
     allowlist.write_text(yaml.safe_dump(held, sort_keys=False), encoding="utf-8", newline="\n")
     assert core.run_check("CK-TOOL-ALLOWLIST", selftest.context(root)).ok
 
