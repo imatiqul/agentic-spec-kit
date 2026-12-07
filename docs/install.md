@@ -38,7 +38,27 @@ With a coding agent, the skill `agentic-spec-kit-install` in this repository's `
 
 **A repository that Spec Kit never set up.** The script asks only whether `.specify/` exists. Where `specify init` has never run, it still copies the kit's code, and the kit's checks run from there, which is enough for a pipeline. No coding agent gets the kit's commands, and `CK-UPSTREAM-PIN` cannot run, because the file that names the Spec Kit version is written by `specify init`. Since 2026-11-27 the script ends with a note that says so.
 
-Bundles are in `bundles/` but cannot be installed yet. Spec Kit 1.4.3 resolves a bundle's components only through catalogs, and this kit has not published one.
+**Bundles.** `bundles/` holds one Spec Kit bundle manifest for each profile. Each lists what the script installs for that profile, and Spec Kit's own validator finds each well-formed, at 1.4.3 and at 1.4.8 (`tests/test_releases.py`). None can be installed by its name. Spec Kit resolves a bundle's parts only through catalogs, and this kit has published none: `docs/limits.md`, "There is no release", says what that would take. Until 2026-12-07 the three manifests were ones that Spec Kit's validator refused, and they listed less than the script installs.
+
+**A newer kit, later.** Run the newer kit's script again in the project, with the same profile. It installs every part over what is there. `docs/upgrade.md` has the steps, what the install leaves alone, and what was seen when it was tried.
+
+### Install without a clone
+The install scripts read the kit's folder and nothing of git, so the kit does not have to be cloned. GitHub serves the files of a commit as an archive, at `https://github.com/imatiqul/agentic-spec-kit/archive/<commit>.tar.gz` or `.zip`.
+
+```bash
+mkdir kit
+curl -L https://github.com/imatiqul/agentic-spec-kit/archive/<commit>.tar.gz | tar -xz --strip-components=1 -C kit
+bash kit/scripts/install.sh path/to/my-project standard
+```
+```powershell
+Invoke-WebRequest https://github.com/imatiqul/agentic-spec-kit/archive/<commit>.zip -OutFile kit.zip
+Expand-Archive kit.zip -DestinationPath .     # makes one folder: agentic-spec-kit-<the commit's full id>
+powershell -NoProfile -ExecutionPolicy Bypass -File .\agentic-spec-kit-<the commit's full id>\scripts\install.ps1 -Project path\to\my-project -Profile standard
+```
+
+- `<commit>` is a commit's id, short or full. The kit has no tag yet, so a commit is the only name that stays put; `main` in its place gives whatever `main` holds that minute. Write the commit down in the project. No file that the install copies names it, and an update starts from it (`docs/upgrade.md`).
+- The bash lines were run on Linux on 2026-12-07 at 06:17 UTC, for `main` at `3ff6303`, with Spec Kit 1.4.3. The same day both archives of that commit were unpacked: they hold the same files and no `.git` folder, and the walk of sections 1 to 3 of this guide passed from each (`tests/test_install_walk.py`). A test now makes such an archive from the kit's own files and walks the install from it (`tests/test_releases.py`).
+- The PowerShell lines were not run. `Invoke-WebRequest` and `Expand-Archive` were never tried on the kit's archive. `install.ps1` from an unpacked archive first runs in the kit's Windows job, with that test. `-ExecutionPolicy Bypass` is how the kit's own tests call the script.
 
 ## 2. Configure
 ```bash

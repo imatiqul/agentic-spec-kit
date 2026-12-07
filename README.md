@@ -20,6 +20,7 @@ Find the row that says what you want. The last column is for people who work wit
 | Watch it first, in five minutes | [A video guide](https://youtu.be/l3Xegefi2TQ) to what the kit is, why it exists and how to use it | |
 | See it work, in ten minutes | [Try it](#try-it), then [Your first day](#your-first-day) | In a clone of this repository: "Give me the agentic-spec-kit tour." (skill `agentic-spec-kit-try`) |
 | Put it on a project | [`docs/install.md`](docs/install.md) | In a clone of this repository: "Install agentic-spec-kit into my project." (skill `agentic-spec-kit-install`) |
+| Move a project to a newer kit | [`docs/upgrade.md`](docs/upgrade.md) | |
 | Know what to do next, in a project that has it | [How one change moves](#how-one-change-moves) | `/speckit.agentic.guide` |
 | See one change whole: where it came from, its gates, its tasks and its pull requests | [One change, seen whole](#one-change-seen-whole) | `/speckit.agentic.guide` |
 | Find what is already in the code before you write a spec against it | [One change, seen whole](#one-change-seen-whole) | |
@@ -480,12 +481,13 @@ Every diagram on this page and in the guide was checked against the code and the
 | `extensions/agentic-mcp/` | Phase 12: an MCP server that a coding agent starts over stdio. It reads only, unless a person starts it with `--allow-write decision-log`; then one tool, `decision_add`, adds a question to a spec's decision log as a proposal (since 2026-11-28). Tools for the specs, a gate's status, a spec's text, the decision records and the decision log, a change's page, the search, a work item's context pack, `why` and the checks. Optional: no profile installs it. A person adds it with `specify extension add --dev` and lists it in `tools.yml`. On 2026-12-01 GitHub Copilot, in VS Code on Windows, called `decision_add` against the reference repository; Claude Code has not been run against it. |
 | `fixtures/multi-app/` | Two services, a shared library, a shared database and an external API, for cross-application tests. |
 | `extensions/agentic-hipaa/` | HIPAA domain pack (an engineering aid, not legal advice). |
-| `presets/`, `steps/`, `workflows/`, `bundles/` | Profile presets, the `agentic-gate` step, the lifecycle workflow, bundle manifests. |
+| `presets/`, `steps/`, `workflows/`, `bundles/` | Profile presets, the `agentic-gate` step, the three lifecycle workflows, and one Spec Kit bundle manifest for each profile. Spec Kit's validator finds each bundle well-formed; none installs by its name, because the kit has published no catalog. |
 | `.claude/skills/` | Three skills in the open Agent Skills format, read by Claude Code and by GitHub Copilot: a tour of the sample, the install, and an independent review. |
 | `scripts/` | Install scripts for bash and PowerShell. Both run in the Windows job of the kit's own pipeline; the PowerShell one first ran there on 2026-11-26, and only with the Lite profile. No person is on record as having run it on a machine of their own. |
 | `tests/` | Unit tests, and one that compares the command lines written in the skills, the command files and the guides with the CLI. Self-tests live in the CLI: `agentic.py selftest`. |
 | `.github/workflows/tests.yml` | This repository's own pipeline: the unit tests, the self-test and the golden tasks, on pull requests and pushes to `main`. Read-only, no secret. Added 2026-11-22; its first run, on the push of `6e217c2`, passed on Python 3.10 and 3.13. Since 2026-11-26 it has a Windows job as well, with Spec Kit installed, so that `tests/test_install_walk.py` walks the install there through both install scripts, and with the demo. That job was a workflow of its own until it had passed once: it failed on its first run and passed on its second, both on 2026-11-26 (`docs/design/windows-first-run.md`). |
-| `docs/install.md`, `docs/admin-setup.md` | How to install, and what an administrator must configure. |
+| `docs/install.md`, `docs/admin-setup.md` | How to install, with or without a clone, and what an administrator must configure. |
+| `docs/upgrade.md` | How to move a project to a newer kit, what the install leaves alone, and what was seen when it was tried. |
 | `docs/guide/roles.md` | What each role approves, what they look at, and where. |
 | `docs/guide/workflow.md` | More workflow diagrams, one level below this page: the life of one task, the lanes, and the trace from a line of code. |
 | `docs/limits.md` | What the kit does not enforce, cannot see, and has never been run against. Read this before relying on anything. |
@@ -543,7 +545,7 @@ On 2026-11-26 the owner brought a post about another spec-driven tool and asked 
 Slices 0.5 and 0.6 were added at the owner's request on 2026-11-21 and are not yet in the charter. `docs/design/competitive-gap-analysis.md` says why they exist and what is still missing.
 
 ## Working rules for this repository
-- Agents never merge, mark a pull request ready, or approve. Since 2026-11-22 an agent may commit and push a change the owner has approved (charter D4); before that the owner committed each phase's work to `main` himself. Nothing has gone through a pull request yet, because no live GitHub test has been run.
+- Agents never merge, mark a pull request ready, or approve. Since 2026-11-22 an agent may commit and push a change the owner has approved (charter D4); before that the owner committed each phase's work to `main` himself. Since 2026-11-26 the kit's own changes reach `main` through pull requests that the owner opens and merges: sixteen by 2026-12-07.
 - No real personal or health data, and no secrets.
 - Built on spec-kit `v1.4.3`, and accepts every later release: its pipeline installs it through 1.4.3 and 1.4.8, and on a newer one `doctor` passes with a note ([`docs/design/upstream-releases.md`](docs/design/upstream-releases.md)).
 
