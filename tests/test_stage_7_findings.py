@@ -189,7 +189,7 @@ def test_AC_004_the_page_says_when_the_review_a_record_names_was_dismissed(tmp_p
     said = gate_line(alone)
     assert "review 2" in said and "dismissed" in said and "no later review" in said, said
 
-    shutil.rmtree(alone / ".git")  # no git repository of its own: the channel is not asked
+    demo._remove(alone / ".git")  # no git repository of its own: the channel is not asked. Not shutil.rmtree: git's objects are read-only on Windows
     assert "dismissed" not in gate_line(alone)
 
 
