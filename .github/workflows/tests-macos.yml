@@ -1,0 +1,51 @@
+# The kit's own tests on macOS. A workflow of its own until it has passed once, as the Windows job was
+# (docs/design/macos-job.md, MAC-1 to MAC-4). It runs on every branch that is pushed except the default branch, and by
+# hand. It can read this repository and nothing else: no secret, no write permission, no deployment.
+# It has not run yet. Nothing in this repository has run on macOS.
+# The steps are those of the Windows job in tests.yml, by the same commands; a test fails when they differ. The walk of
+# the install goes through install.sh alone: install.ps1 is written for Windows.
+name: tests-macos
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-macos-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  macos:
+    runs-on: macos-26   # arm64; named by its version, as the Linux and Windows runners are
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install what the tests need, and Spec Kit as the Windows job installs it
+        run: python -m pip install "pyyaml==6.0.3" "pytest==9.2.0" "specify-cli==1.4.3"
+      - name: What is installed
+        run: |
+          sw_vers
+          uname -m
+          python --version
+          git --version
+          bash --version | head -1
+          specify --version
+          if command -v pwsh > /dev/null; then pwsh --version; else echo "PowerShell is not installed on this runner"; fi
+      # Every step below runs even when an earlier one failed, so that one run shows everything. A failed step still fails the job.
+      - name: Unit tests, with the newcomer's walk through install.sh
+        if: ${{ !cancelled() }}
+        run: python -m pytest tests -q -rs
+      - name: Self-test (every check passes on the sample and fails on its broken variant)
+        if: ${{ !cancelled() }}
+        run: python extensions/agentic/scripts/agentic.py selftest
+      - name: Golden tasks (both modes, seeded defects, planted instructions)
+        if: ${{ !cancelled() }}
+        run: python extensions/agentic/scripts/agentic.py golden run --fixture fixtures/multi-app
+      - name: Demo (one gate closes and opens again)
+        if: ${{ !cancelled() }}
+        run: python extensions/agentic/scripts/agentic.py demo
