@@ -50,8 +50,13 @@ Each slice must be usable on its own. Each requirement in `spec/` carries its sl
   it. The rest stands: the agent never merges, marks a PR ready for review, or approves.
 - D5 Agent runtimes: Claude Code subagents first, GitHub Copilot custom agents
   second, and a sequential single-agent mode that every workflow must also support.
-- D6 Upstream: pinned to github/spec-kit `v1.4.3`, commit `980b3d0`, dated
-  2026-11-19. Record tag and date in every artifact that depends on it.
+- D6 Upstream: built on github/spec-kit `v1.4.3`, commit `980b3d0`, dated
+  2026-11-19, and tested through `specify-cli` 1.4.8, dated 2026-12-04. A project
+  is pinned to the release that set it up; a newer release passes with a note
+  (UPR-1 to UPR-5). Record both releases and their dates in every artifact that
+  depends on them.
+  Amended 2026-12-07. Until then: pinned to `v1.4.3`, and that tag and date
+  recorded in every artifact.
 - D7 Reuse first: learn from community extensions and optionally integrate them;
   build only what is missing. No hard community dependency in slice 0.1. Design
   references: `spec-kit-ado` (approver identities and hash-bound sign-off),
@@ -86,6 +91,7 @@ Each slice must be usable on its own. Each requirement in `spec/` carries its sl
 | 2026-11-22 | 5 | Merged the reference's first batch into the healthcare repo's `main` myself (pull request #72, `main` at `8d04df3`) | Owner in chat ("merged PR"); the agent checked the remote |
 | 2026-11-22 | 5 | Approved the second batch of reference specs (H1 to H6, N3, N4) at gates G1 and G2, with every assumption accepted; the four pairs the kit listed as similar were recorded as distinct. Approved an amendment to the reference constitution, version 2: P-7 no longer says PHI is redacted before it reaches a browser | Owner approval in chat ("Batch 2, waiting on you: go ahead") |
 | 2026-11-22 | 5 to 10 | Carry on to the end without stopping at each batch or gate, then re-evaluate, then wait; I push. No gate is passed by this: work drafted ahead of a gate is marked as waiting for it | Owner instruction in chat ("continue to finish everything and reevaluate then wait to push by myself") |
+| 2026-12-07 | 13 | After the re-evaluation: D6 reworded as above. Every part of the kit gets one version, and a release gets a tag; the agent took 0.7.0, since no number was named, and the tag is the owner's to push. A release job may have write permission in the kit's own pipeline, in that job only. `install.ps1` stays for Windows | Owner approval in chat ("yes, go ahead"), in answer to the four decisions the agent listed in chat after the Phase 13 report; the reading of that answer is the agent's, and it told the owner so before acting |
 
 ## Glossary
 - **Gate**: a point where work stops until a human records a decision.
