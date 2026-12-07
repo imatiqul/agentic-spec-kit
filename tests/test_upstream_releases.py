@@ -155,6 +155,24 @@ def test_AC_003_the_manifests_the_pipeline_and_the_guide_agree_with_the_two_ends
     assert oldest in guide and newest in guide
 
 
+# ── UPR-4: on Linux the walk is the bash script's, whatever else the runner has ────
+
+def test_AC_004_off_windows_the_walk_runs_the_bash_script_alone_even_where_powershell_is_installed(monkeypatch):
+    """GitHub's Linux and macOS runners have PowerShell. install.ps1 writes its paths with backslashes, for Windows."""
+    sys.path.insert(0, str(ROOT / "tests"))
+    import test_install_walk as walk
+
+    def which(name, *args, **kwargs):
+        return f"/usr/bin/{name}" if name in ("pwsh", "powershell", "bash", "git", "specify") else None
+
+    monkeypatch.setattr(walk.shutil, "which", which)
+    monkeypatch.setattr(walk.os, "name", "posix")
+    assert [name for name, _, _ in walk.installers()] == ["install.sh"]
+    monkeypatch.setattr(walk.os, "name", "nt")
+    monkeypatch.setattr(walk, "bash_program", lambda: "C:/Program Files/Git/bin/bash.exe")
+    assert [name for name, _, _ in walk.installers()] == ["install.ps1", "install.sh"], "on Windows both, its own first"
+
+
 # ── UPR-5: the documents ───────────────────────────────────────────────────────────
 
 def test_AC_005_the_guide_installs_spec_kit_without_naming_one_release():
