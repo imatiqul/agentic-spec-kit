@@ -6,7 +6,7 @@ enforcement:
   repository: __REPOSITORY__    # owner/name
   default_branch: main          # where merged work lands; on it the gate check also asks for G5 and G6
 upstream:
-  speckit: "1.4.3"
+  speckit: "__SPECKIT__"   # the Spec Kit release this project was set up with; init writes it, a person moves it
 gates:
   single_approver_exception: forbidden   # allowed | forbidden
   require_evidence_hash: __HASH__

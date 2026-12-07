@@ -12,7 +12,7 @@ Every check ships a passing and a failing fixture (TRC-17). "Runs" says where: *
 |---|---|---|---|---|
 | CK-PROFILE | `kit.yml` is missing or invalid, or names an unknown profile or pack | GOV-13, GOV-14 | L, CI | `kit.yml` with `profile: strict` |
 | CK-ROLES | `roles.yml` is invalid; a gate's required role has nobody; an artifact has no accountable role. Also prints the separation-of-duties report | GOV-1 to GOV-3 | L, CI | A gate role with no person |
-| CK-UPSTREAM-PIN | Installed Spec Kit differs from the pinned version, or `NOTICE.md` lacks the pin | ADP-1 | L, CI | Pin `1.4.3`, installed `1.3.0` |
+| CK-UPSTREAM-PIN | Installed Spec Kit differs from the pinned version, or the pin is older than the oldest release the kit supports. A pin newer than the newest tested release passes with a note (UPR-2) | ADP-1 | L, CI | Pin `1.4.3`, installed `1.3.0` |
 | CK-ENFORCE-SETUP | The rules of the default branch (rulesets and branch protection, LIV-1 to LIV-3), CODEOWNERS coverage or the agent token's permissions are wrong. Items that cannot be read are reported as not-checkable | GOV-8, ADP-3 | L (doctor), CI | CODEOWNERS missing `roles.yml` |
 | CK-TIER | A spec has no declared tier or an unknown one | GOV-9 | L, CI | Spec without `tier_declared` |
 | CK-CONSTITUTION | A principle names neither a check nor a judging gate; a named check does not exist | GOV-11 | L, CI | Principle with `enforcement: machine` and no checks |

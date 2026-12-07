@@ -18,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, adapters, checks_gov, checks_trace, reports, selftest  # noqa: F401
+from . import __version__, adapters, checks_gov, checks_trace, reports, selftest, upstream  # noqa: F401
 from .checks_gov import DEFAULT_APPROVERS, decisions, gate_roles
 from .checks_trace import build_manifest
 from .core import (DECISIONS, GATES, KIT_DIR, PROFILE_GATES, PROFILES, REGISTRY, Context, KitError, Source,
@@ -664,6 +664,7 @@ def cmd_init(args) -> int:
             packs = ", ".join(args.pack or [])
             text = text.replace("__PACKS__", packs)
             text = text.replace("__HASH__", "false" if args.profile == "lite" else "true")
+            text = text.replace("__SPECKIT__", upstream.set_up_with(root))  # the release that set the project up (UPR-1)
         dest.write_text(text, encoding="utf-8", newline="\n")
         written.append(dest)
     for pack in args.pack or []:

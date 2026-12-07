@@ -92,7 +92,7 @@ On 2026-11-23 the commands of the README and of `docs/install.md` were run as wr
 
 On 2026-11-25 the documents were followed on a fresh clone as a new team would follow them: the tour, the Lite install into a new project, and one small spec taken to an open gate. It ran on Linux, and the coding agent's steps were done by hand (`docs/phase-reports/phase-11-adoption-barriers.md`). What it found in the documents is corrected (`docs/release-notes.md`). These were not:
 
-- **A newer Spec Kit fails the first `doctor`.** `init` writes `speckit: "1.4.3"` into `kit.yml` whatever is installed, and on 1.4.5 `CK-UPSTREAM-PIN` fails. The install guide now gives the line for the pinned release. Nothing decides which later releases the kit accepts.
+- **A newer Spec Kit failed the first `doctor`.** `init` wrote `speckit: "1.4.3"` into `kit.yml` whatever was installed, and on 1.4.5 `CK-UPSTREAM-PIN` failed. Changed on 2026-12-07: see "Found by the re-evaluation of 2026-12-07".
 - **Nothing says who opens the pull request, or from which account.** No document says how to give the coding agent an account of its own.
 - **An approver who runs `doctor` under their own login gets a failure.** With the GitHub adapter the kit takes the account behind the token in use to be the agent's. Where that account is listed in `roles.yml`, `CK-ENFORCE-SETUP` fails, and on that machine `CK-APPROVER` reads that person's reviews as the agent's own. Read in the code and seen with the file adapter. Not run on GitHub.
 - **One person with one account cannot pass a gate on GitHub.** The checks accept a review only in the state `APPROVED`, and GitHub does not let the author of a pull request approve it. `gates.single_approver_exception: allowed` covers a reviewer who is among the authors of the commits, which helps only when another account opened the pull request. Where one person holds every role, `doctor` does not warn of this. Read, not run. Since 2026-11-26 the kit ships a workflow that opens the pull request as the workflow's own account (`init --open-pr-workflow`, `docs/design/pull-request-by-workflow.md`), so that the person who pushed the branch may review it. It ran on GitHub on 2026-11-27, on the reference repository: the owner approved two gates of a spec on a pull request that the workflow opened, and the pipeline passed the records (see "Found by the first gate on GitHub"). The next section says what the repository setting it needs also allows.
@@ -315,6 +315,14 @@ What it still does not do:
 - **The reference repository's pipeline builds no page.** It runs the self-test and the checks. `CK-PROGRAMME-RELEASE` reads another repository only at a release, which Part 1 did not reach, so nothing read the second repository in that pipeline.
 - **The brief of a parent names its children, not where they stand.** That is on the page, which is no part of a gate's evidence.
 - **The page does not judge a review.** It says what the channel holds of a dismissed review and of the later one by the same person; the checks say whether the review behind a record counts.
+
+## Found by the re-evaluation of 2026-12-07
+
+On 2026-12-07 the kit was looked at again as a whole: its own list of limits, upstream as it is now, and the newcomer's path on the newest Spec Kit.
+
+- **Which Spec Kit releases the kit accepts is decided** (`docs/design/upstream-releases.md`, UPR-1 to UPR-5). On that day PyPI's newest `specify-cli` was 1.4.8, the fifth release in the fifteen days since 1.4.3. With it the kit installed, and the newcomer's walk passed every step but `doctor`, which failed on the pin. Now `init` writes the release the project was set up with, `CK-UPSTREAM-PIN` holds the project to it, and a release newer than the newest tested one passes with a note. The kit's own pipeline installs the kit through 1.4.3 on Windows and, with this change, through 1.4.8 on Linux.
+- **Nobody tries the kit on a release before upstream publishes it.** Upstream publishes every few days. Between two versions of the kit, a newer Spec Kit is one that the kit has not seen: the install and the newcomer's walk may pass there or not, and the note of `CK-UPSTREAM-PIN` is all that says so. A person moves the newest tested release, with a run of the pipeline as the evidence.
+- **Only the install and the newcomer's walk were tried on 1.4.8.** What 1.4.8 adds, such as an MCP server of its own (`specify mcp`), was not looked at, and no coding agent has used the kit on it.
 
 ## Never run
 

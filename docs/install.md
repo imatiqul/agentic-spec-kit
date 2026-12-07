@@ -1,17 +1,17 @@
 # Install
 
-Needs: Spec Kit 1.4.3 (`specify --version`), Python 3.10 or later with PyYAML (3.11 or later if agents use a Codex `.codex/config.toml`), git. For real approvals: a GitHub repository and the `gh` CLI.
+Needs: Spec Kit 1.4.3 or later (`specify --version`; the kit was tested with 1.4.3 and 1.4.8), Python 3.10 or later with PyYAML (3.11 or later if agents use a Codex `.codex/config.toml`), git. For real approvals: a GitHub repository and the `gh` CLI.
 
 ## Before you start
 A project needs three things first. They are yours to do; the install does none of them.
 
 ```bash
-uv tool install specify-cli==1.4.3              # Spec Kit, at the release this kit is pinned to
+uv tool install specify-cli                     # Spec Kit: 1.4.3 or later. Itself it needs Python 3.11 or later
 specify init my-project --integration claude    # or copilot; this makes the .specify/ folder
 cd my-project && git init -b main               # `specify init` on its own leaves a folder that is not a git repository
 ```
 
-- Without the version, `uv tool install specify-cli` installs upstream's newest release. On 2026-11-25 that was 1.4.5. The install runs on it, and `doctor` then fails `CK-UPSTREAM-PIN`. Beyond the install and the self-test, the kit has not been tried on 1.4.5.
+- **Which Spec Kit.** The kit was built on 1.4.3 and accepts every later release. Its own pipeline installs it through two: 1.4.3, on Windows, and 1.4.8, the newest on PyPI on 2026-12-07, on Linux. `init` writes the release your project was set up with into `kit.yml`, as the project's pin, and `doctor` holds the project to it. On a release newer than 1.4.8, `doctor` passes and says in a note that nobody has tried this version of the kit on it. To install one release, name it: `uv tool install specify-cli==1.4.8`. When Spec Kit is upgraded in a project and records the new release in `.specify/init-options.json`, `CK-UPSTREAM-PIN` fails until a person moves `upstream.speckit` in `kit.yml` to that release (`docs/design/upstream-releases.md`). Until 2026-12-07 `init` wrote 1.4.3 whatever was installed, and the first `doctor` failed on any other release.
 - The kit's commands are run as `python .specify/extensions/agentic/scripts/agentic.py`. So `python` has to exist, with PyYAML, wherever you or your coding agent run them. The virtual environment from the README's "Try it" will do, or any other. Debian and Ubuntu refuse `pip install` into the system's own Python.
 - `specify init --integration claude` looks for the Claude Code program, and stops with "Agent Detection Error" where it is not installed. Install Claude Code first, or add `--ignore-agent-tools` and install it later. With `--integration copilot` it asked for no program when that was tried, on Linux, on 2026-11-26.
 - The first line was run on Linux on 2026-11-25. On Windows, what sections 1 to 3 below describe runs in the kit's own pipeline since 2026-11-26, through both install scripts and with the Lite profile, on a runner hosted by GitHub with Spec Kit installed by `pip`. No person is on record as having followed this document on a Windows machine of their own.
