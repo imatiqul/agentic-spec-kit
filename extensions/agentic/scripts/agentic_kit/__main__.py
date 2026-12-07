@@ -786,6 +786,8 @@ def cmd_search(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Every command, action and flag the kit accepts, with what the other extensions add."""
     p = argparse.ArgumentParser(prog="agentic", description=f"agentic-spec-kit {__version__}")
+    p.add_argument("--version", action="version", version=f"agentic-spec-kit {__version__}",
+                   help="print which kit this is, and stop (every part of the kit carries this one version)")
     p.add_argument("--root", default=".", help="repository root (default: current directory)")
     sub = p.add_subparsers(dest="cmd", required=True)
 

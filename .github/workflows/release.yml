@@ -1,0 +1,103 @@
+# A release of the kit, prepared when a tag is pushed (REL-12, docs/design/release-by-name.md).
+#
+# Push the tag v<version> on a commit of main, where <version> is the one version every part carries
+# (scripts/set_version.py). Two jobs follow.
+#
+# `tested` can only read. It stops unless the tag is that version and the commit is on main, runs the tests of the
+# release with Spec Kit installed, builds the files (scripts/build_release.py) and hands on the checksum of their list.
+#
+# `draft` is the one job in this repository that can write: `contents: write`, which creating a release takes. It runs
+# no test and installs PyYAML alone, so Spec Kit and what Spec Kit brings never run where the token is. It builds the
+# files again, which gives the same bytes, stops unless their list is the one `tested` built, and creates a release
+# for the tag as a DRAFT with the files attached. The token goes to that last step alone, and no checkout keeps a
+# credential. A person looks at the draft and publishes it; nothing here does. Until it is published, the addresses
+# the catalogs name give nothing.
+#
+# The actions are the ones tests.yml uses, at the same commits. Run again for the same tag, the last step fails,
+# because the release is there: remove the draft first. As of 2026-12-07 this workflow has not run.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  tested:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      sums: ${{ steps.build.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the whole history, so that the tagged commit can be looked for on main
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install what the tests need, and Spec Kit at the newest release the kit was tested with
+        run: python -m pip install "pyyaml==6.0.3" "pytest==9.1.1" "specify-cli==1.4.8"
+      - name: The tag is the kit's one version
+        env:
+          TAG: ${{ github.ref_name }}   # passed through the environment, never pasted into the command
+        run: |
+          python scripts/set_version.py --check
+          kit="$(python extensions/agentic/scripts/agentic.py --version)"
+          if [ "$TAG" != "v${kit#agentic-spec-kit }" ]; then
+            echo "::error::the tag $TAG is not v and the version the kit carries: $kit"
+            exit 1
+          fi
+      - name: The tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::the tagged commit $GITHUB_SHA is not on main: a release is cut from main"
+            exit 1
+          fi
+      - name: The tests of the release, none of them skipped
+        shell: bash   # named, so that a failed test fails the step through the pipe
+        run: |
+          python -m pytest tests/test_release_by_name.py -q -rs | tee release-tests.txt
+          if grep -q "skipped" release-tests.txt; then
+            echo "::error::a test of the release was skipped: Spec Kit or openssl is missing here"
+            exit 1
+          fi
+      - name: Build the release, and hand on the checksum of its list of files
+        id: build
+        run: |
+          python scripts/build_release.py --out dist
+          cat dist/SHA256SUMS
+          echo "sums=$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+  draft:
+    needs: tested
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write   # to create the draft release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install PyYAML, which the build reads the manifests with, and nothing else
+        run: python -m pip install "pyyaml==6.0.3"
+      - name: Build the release again, and stop unless it is the one that was tested
+        env:
+          TESTED: ${{ needs.tested.outputs.sums }}   # passed through the environment, never pasted into the command
+        run: |
+          python scripts/build_release.py --out dist
+          built="$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)"
+          if [ -z "$TESTED" ] || [ "$built" != "$TESTED" ]; then
+            echo "::error::these are not the files that were tested: their list has the checksum $built, and the tested one $TESTED"
+            exit 1
+          fi
+      - name: Create the draft release, for a person to publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --draft --verify-tag --title "agentic-spec-kit ${TAG#v}" \
+            --notes "How to install this release by name: https://github.com/$GH_REPO/blob/$TAG/docs/install.md#install-by-name . What changed: https://github.com/$GH_REPO/blob/$TAG/docs/release-notes.md . SHA256SUMS lists the SHA-256 of every other file." \
+            dist/*

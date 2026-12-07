@@ -38,7 +38,7 @@ With a coding agent, the skill `agentic-spec-kit-install` in this repository's `
 
 **A repository that Spec Kit never set up.** The script asks only whether `.specify/` exists. Where `specify init` has never run, it still copies the kit's code, and the kit's checks run from there, which is enough for a pipeline. No coding agent gets the kit's commands, and `CK-UPSTREAM-PIN` cannot run, because the file that names the Spec Kit version is written by `specify init`. Since 2026-11-27 the script ends with a note that says so.
 
-**Bundles.** `bundles/` holds one Spec Kit bundle manifest for each profile. Each lists what the script installs for that profile, and Spec Kit's own validator finds each well-formed, at 1.4.3 and at 1.4.8 (`tests/test_releases.py`). None can be installed by its name. Spec Kit resolves a bundle's parts only through catalogs, and this kit has published none: `docs/limits.md`, "There is no release", says what that would take. Until 2026-12-07 the three manifests were ones that Spec Kit's validator refused, and they listed less than the script installs.
+**Bundles.** `bundles/` holds one Spec Kit bundle manifest for each profile. Each lists what the script installs for that profile, and Spec Kit's own validator finds each well-formed, at 1.4.3 and at 1.4.8 (`tests/test_releases.py`). A bundle installs by its name from a published release of the kit: "Install by name", below. Spec Kit resolves a bundle's parts only through catalogs, and a release is what carries them. Until 2026-12-07 the three manifests were ones that Spec Kit's validator refused, and they listed less than the script installs.
 
 **A newer kit, later.** Run the newer kit's script again in the project, with the same profile. It installs every part over what is there. `docs/upgrade.md` has the steps, what the install leaves alone, and what was seen when it was tried.
 
@@ -56,9 +56,32 @@ Expand-Archive kit.zip -DestinationPath .     # makes one folder: agentic-spec-k
 powershell -NoProfile -ExecutionPolicy Bypass -File .\agentic-spec-kit-<the commit's full id>\scripts\install.ps1 -Project path\to\my-project -Profile standard
 ```
 
-- `<commit>` is a commit's id, short or full. The kit has no tag yet, so a commit is the only name that stays put; `main` in its place gives whatever `main` holds that minute. Write the commit down in the project. No file that the install copies names it, and an update starts from it (`docs/upgrade.md`).
+- `<commit>` is a commit's id, short or full. A commit is a name that stays put; `main` in its place gives whatever `main` holds that minute. A tag stays put too, and on 2026-12-07 the kit has none. Write the commit down in the project: an update starts from it (`docs/upgrade.md`). No file that the install copies names the commit. Since 2026-12-07 `agentic.py --version` prints the kit's version, which every part carries, but two commits between two releases carry the same one.
 - The bash lines were run on Linux on 2026-12-07 at 06:17 UTC, for `main` at `3ff6303`, with Spec Kit 1.4.3. The same day both archives of that commit were unpacked: they hold the same files and no `.git` folder, and the walk of sections 1 to 3 of this guide passed from each (`tests/test_install_walk.py`). A test now makes such an archive from the kit's own files and walks the install from it (`tests/test_releases.py`).
 - The PowerShell lines were not run. `Invoke-WebRequest` and `Expand-Archive` were never tried on the kit's archive. `install.ps1` from an unpacked archive first runs in the kit's Windows job, with that test. `-ExecutionPolicy Bypass` is how the kit's own tests call the script.
+
+### Install by name
+Spec Kit can also fetch the kit itself, with no clone and no archive of yours. That takes a published release of the kit. The [releases page](https://github.com/imatiqul/agentic-spec-kit/releases) lists them; where it lists none, install with the script, as above.
+
+A release holds an archive of each part with its checksum, and one catalog for each of the five kinds of thing Spec Kit installs. From the root of a project set up with `specify init`, add the five catalogs once, then install the profile's bundle by its name. The lines are the same in bash and in PowerShell.
+
+```bash
+specify extension catalog add https://github.com/imatiqul/agentic-spec-kit/releases/latest/download/extensions.json --name agentic-spec-kit --install-allowed
+specify preset catalog add https://github.com/imatiqul/agentic-spec-kit/releases/latest/download/presets.json --name agentic-spec-kit --install-allowed
+specify workflow catalog add https://github.com/imatiqul/agentic-spec-kit/releases/latest/download/workflows.json --name agentic-spec-kit
+specify workflow step catalog add https://github.com/imatiqul/agentic-spec-kit/releases/latest/download/steps.json --name agentic-spec-kit
+specify bundle catalog add https://github.com/imatiqul/agentic-spec-kit/releases/latest/download/bundles.json --id agentic-spec-kit
+specify bundle install agentic-lite        # or agentic-standard, or agentic-regulated
+specify extension add agentic-mcp          # the MCP server, where you want it: no bundle brings it
+```
+
+Then go on with section 2. A bundle installs what the script installs for its profile, file for file: `agentic-lite` seven parts, `agentic-standard` eleven, and `agentic-regulated` twelve, the HIPAA pack among them. `python .specify/extensions/agentic/scripts/agentic.py --version` says which version of the kit the project has.
+
+- **Adding a catalog changes what the project can see.** Once a project names a catalog for extensions, presets, workflows or steps, Spec Kit reads only that catalog for that kind, in that project: its own catalog and the community's are no longer in the list. `specify extension catalog list`, and the same for the other kinds, shows what the project reads. To have Spec Kit's own as well, add them with the same command: for extensions, `specify extension catalog add https://raw.githubusercontent.com/github/spec-kit/main/extensions/catalog.json --name default --install-allowed`, and the same with `catalog.community.json` and `--name community`, without `--install-allowed`, which leaves the community's catalog for looking and not for installing, as Spec Kit has it. That was tried for extensions on 2026-12-07, with both releases of Spec Kit: `specify extension search` then found the kit's eight extensions and the community's beside them. The other kinds have the same two files under `presets/` and `workflows/` of that address, and `step-catalog.json` and `step-catalog.community.json` under `workflows/`; adding those was not tried. For bundles the kit's catalog stands beside Spec Kit's own.
+- **`latest` follows the newest release.** To hold a project to one release, write `download/v<version>` where the lines above say `latest/download`. Tried against the stand-in on 2026-12-07: the project installed from that release, and `specify bundle update` left it there when a newer one was published.
+- **Each file is checked.** A catalog gives the SHA-256 of every file it names, and Spec Kit refuses a file that differs. The release's `SHA256SUMS` lists the same checksums. Nothing is signed.
+- **A newer release, later.** `specify bundle update`; `docs/upgrade.md`, "From a release, by name", has the steps and what can stop it in the first hour.
+- **What has been tried.** All of this ran on Linux on 2026-12-07, with Spec Kit 1.4.3 and 1.4.8, against a stand-in for GitHub's release host on the same machine, and a test does so in the kit's own pipeline (`tests/test_release_by_name.py`). It has not run against GitHub: on that day no release was published. It has not run on Windows or macOS. For a file on github.com, Spec Kit asks GitHub's API for the release first and takes the address itself when that fails; against a stand-in only the second way can run (`docs/design/release-by-name.md`).
 
 ## 2. Configure
 ```bash

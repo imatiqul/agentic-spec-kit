@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: "agentic-product"
   name: "Agentic Spec Kit — Product"
-  version: "0.5.0"
+  version: "0.7.0"
   description: "From a requirement to the truth about what the system does: intake records, requirement linting, living capability specs fed by deltas, duplicate detection decided by a person, outcomes, and lineage from a line of code to who asked for it."
   author: "Atiqul Islam"
   repository: "https://github.com/imatiqul/agentic-spec-kit"
@@ -13,7 +13,7 @@ requires:
   speckit_version: ">=1.4.3"
   extensions:
     - id: "agentic"
-      version: ">=0.1.0"
+      version: ">=0.7.0"
 
 provides:
   commands:

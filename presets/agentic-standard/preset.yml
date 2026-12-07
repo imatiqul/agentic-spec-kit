@@ -3,7 +3,7 @@ schema_version: "1.0"
 preset:
   id: "agentic-standard"
   name: "Agentic Spec Kit — Standard profile"
-  version: "0.1.0"
+  version: "0.7.0"
   description: "Standard profile: all gates, acceptance criteria traced to tests."
   author: "Atiqul Islam"
   repository: "https://github.com/imatiqul/agentic-spec-kit"

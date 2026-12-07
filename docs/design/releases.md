@@ -9,6 +9,7 @@
   3. Each part of the kit keeps the version its manifest has today. They differ, from `0.1.0` to `0.6.0`, by the slice each part came with, and none has moved since. One number for the whole kit is the owner's decision; this document only holds the bundles to whatever the manifests say.
   4. The Regulated bundle carries the HIPAA pack, as it has since slice 0.1: it is what `install.sh . regulated hipaa` installs. A regulated project without that pack uses the script.
 - **Unverified:** nothing here has run on GitHub or on Windows. `install.ps1` was changed by reading; its first run is the Windows job's. Upstream's `bundle validate` and `bundle build` were run on Linux, with Spec Kit 1.4.3 and 1.4.8.
+- **Since then:** on 2026-12-07 the owner allowed one version for the kit and a release job, and `docs/design/release-by-name.md` (REL-7 to REL-14) continues this document: every part carries one version, a script builds what a release holds, and a bundle installs by its name from a release. So assumption 3, and the second and third points of "What this does not do", describe the kit as it was when this was written. REL-13 replaced the two sentences that REL-6 had the limits say on those points, and the test of AC-005 holds the new ones.
 
 ## Why
 

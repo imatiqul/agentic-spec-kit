@@ -2,7 +2,7 @@
 
 The kit's code is copied into a project, under `.specify/`. A newer kit reaches the project when the install script of that newer kit is run there again. This page says how, what to look at afterwards, and what has and has not been tried (`docs/design/releases.md`, REL-5).
 
-The kit has no release and no tag (`docs/limits.md`, "There is no release"). So an update goes from one commit of the kit to another, and the project has to write down which commit it has: no file that the install copies says so.
+A project has the kit in one of two ways (`docs/install.md`). Through the install script, from a clone or an archive of a commit: then an update goes from one commit of the kit to another, the steps below are for it, and the project has to write down which commit it has, because no file that the install copies says so. Or by name, from a published release: then an update is one command, in "From a release, by name" below. On 2026-12-07 no release is published and the kit has no tag (`docs/limits.md`), so the first way is the one that has been used. Since that day every part carries the kit's one version and `agentic.py --version` prints it; two commits between two releases carry the same version.
 
 ## The steps
 
@@ -58,6 +58,27 @@ A check that is new shows up as a new line. A check that now fails where it pass
 
 **8. Commit the update on its own and open a pull request.** One commit with the kit's code alone is easy to compare with the kit: each folder under `.specify/extensions/` then has the same git tree id as its folder in the kit at that commit. Workflows and notes go in a second commit. Before you commit, leave out what belongs to the machine: `docs/install.md`, "Before you commit `.specify/`".
 
+## From a release, by name
+
+For a project that installed a bundle by its name (`docs/install.md`, "Install by name"). This stands in for steps 3 and 4 above; steps 1, 2 and 5 to 8 stay as they are.
+
+```bash
+specify bundle update agentic-standard     # the bundle the project installed
+specify extension update agentic-mcp       # where the project has the MCP server: no bundle brings it. Spec Kit asks before it updates
+python .specify/extensions/agentic/scripts/agentic.py --version
+```
+
+Spec Kit keeps each catalog it has read for an hour, in the project, and has no option to read one again sooner. So within an hour of a release, or of the project's last look at the catalogs, the update can stop with 1 and say that the bundle is pinned to a version its catalog has no release for: the bundle's own manifest names the new version, and the catalogs the project remembers still name the old one. Wait, or remove the four folders that hold the copies and run the update again:
+
+```bash
+rm -r .specify/extensions/.cache .specify/presets/.cache .specify/workflows/.cache .specify/workflows/steps/.cache
+```
+```powershell
+Remove-Item -Recurse .specify\extensions\.cache, .specify\presets\.cache, .specify\workflows\.cache, .specify\workflows\steps\.cache
+```
+
+Tried on Linux on 2026-12-07, with Spec Kit 1.4.3 and 1.4.8, against a stand-in for GitHub's release host, from one release of the Lite bundle to the next. Within the hour the update ended with 1, as above. With the four folders removed it ended with 0, and every part was the newer release's, file for file. A test repeats it (`tests/test_release_by_name.py`). `specify bundle update` leaves the MCP server as it is, because no bundle brings it. `specify extension update agentic-mcp` named the newer version and asked "Update these extensions? [y/N]"; with no answer it ended with 1 and changed nothing, and answered with `y` it moved the MCP server to the newer release, file for file. That was done by hand, once with each release of Spec Kit. Not tried: any of this against GitHub, where no release was published that day; on Windows or macOS, the PowerShell line among it; and the Standard and Regulated bundles.
+
 ## What an update changes, as seen
 
 **In a project that Spec Kit set up.** Tried once, on 2026-12-07 at 06:14 UTC, on Linux with Spec Kit 1.4.3: a new project with the Standard profile of the kit at `eee22a0` (2026-11-29), with `init` and `team init` run and everything committed, then the install script of the kit as it is with this page.
@@ -81,4 +102,4 @@ A check that is new shows up as a new line. A check that now fails where it pass
 - **An update on Windows.** `install.ps1` run a second time is tried by `tests/test_releases.py` in the kit's own pipeline, with the Lite profile. Its first run there is the first run of that script's new lines anywhere.
 - **A whole change of profile.** What was seen on 2026-12-07, on Linux with Spec Kit 1.4.8: run with another profile, the script adds that profile's preset beside the old one. Both are then installed at the same priority, and Spec Kit breaks the tie by the preset's id, so `agentic-lite` stays in front of `agentic-standard`. `specify preset remove agentic-lite` removed the old one. What else a change of profile needs, in `kit.yml` and in what the wider profile asks for, was not tried.
 - **Going back to an older kit.** Run the older kit's script; a script from before 2026-12-07 stops at the preset, as above.
-- **An update through Spec Kit's own `specify extension update`.** That reads a catalog, and the kit has published none.
+- **An update by name against GitHub.** `specify bundle update` and `specify extension update` were tried against a stand-in for GitHub's release host, with the Lite bundle and the MCP server ("From a release, by name", above). No release is published as of 2026-12-07.

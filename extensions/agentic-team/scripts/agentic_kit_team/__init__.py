@@ -15,7 +15,7 @@ from agentic_kit.core import KIT_DIR, KitError
 
 from . import agents, checks_team, context, golden, ops, sample, tools, work
 
-__version__ = "0.3.0"
+__version__ = "0.7.0"
 
 core.SAMPLE_HOOKS.append(sample.extend_sample)
 core.FIXTURE_HOOKS.append(sample.fixtures)

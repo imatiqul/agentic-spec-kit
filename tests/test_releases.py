@@ -215,6 +215,8 @@ def test_AC_005_the_documents_say_how_to_install_with_no_clone_how_to_update_and
     for words in ("specify preset update", ".github/workflows/", "init --force"):
         assert words in upgrade, words
 
+    # What is not there, as it stands since REL-13 (docs/design/release-by-name.md): a bundle now installs by its
+    # name from a release, and no release is published. Until then the second sentence was "No bundle installs by its name".
     limits = read("docs/limits.md")
-    for words in ("The repository has no tag", "No bundle installs by its name"):
+    for words in ("The repository has no tag", "no release is published"):
         assert words in limits, words
