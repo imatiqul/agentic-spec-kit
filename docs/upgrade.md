@@ -44,6 +44,8 @@ specify extension add --dev path/to/newer/agentic-spec-kit/extensions/agentic-mc
 | A domain pack's copy | `.specify/agentic/packs/<pack>.yml` | Compare with `.specify/extensions/agentic-<pack>/pack.yml`. `agentic.py init --profile <profile> --pack <pack>`, without `--force`, copies it again and leaves the settings alone |
 | The Spec Kit release the project is pinned to | `upstream.speckit` in `kit.yml` | Nothing: an update of the kit does not move it. Upgrading Spec Kit itself is another change (`docs/install.md`, "Which Spec Kit") |
 
+A template that changed is named in the release notes. The latest is `agentic-checks.yml`, on 2026-12-07: its step for a push now gives the drift check the list of changed files, and gives no base on the first push of a branch (`docs/design/drift-in-pipelines.md`). The Azure Pipelines and GitLab CI files of the connect extension changed with it.
+
 **6. Check, and compare with before.**
 ```bash
 python .specify/extensions/agentic/scripts/agentic.py selftest
