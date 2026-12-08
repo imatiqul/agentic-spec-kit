@@ -154,7 +154,11 @@ def test_AC_002_a_regular_expression_and_a_search_that_ignores_case(shop):
                         ("[[:alpha:]$]$", "[[:alpha:]$]\r?$"), ("[a$", "[a$"), ("a\\", "a\\"), (r"\\$", "\\\\\r?$"), ("plain", "plain")):
         assert search.end_of_line(given) == made, given
     code, out = kit(shop, "search", "--regex", "(System;$")
-    assert (code, out) == (2, "git did not take the pattern: fatal: -e option, '(System;$': Unmatched ( or \\(\n"), "the pattern as it was given"
+    # The kit's words, git's, and the pattern as it was given. The reason after them is the system's own, from its library
+    # for regular expressions: "Unmatched ( or \\(" on Linux and from Git for Windows, "parentheses not balanced" on macOS (MAC-5).
+    refused = "git did not take the pattern: fatal: -e option, '(System;$': "
+    assert code == 2 and out.startswith(refused), "the pattern as it was given"
+    assert out.endswith("\n") and len(out.splitlines()) == 1 and out[len(refused):].strip(), "and a reason after it, in the same line"
 
 
 def test_AC_003_a_text_that_starts_with_a_dash_is_found_like_any_other(shop):

@@ -8,6 +8,7 @@
   2. A macOS runner hosted by GitHub stands for "macOS" until a person has run the same on a machine of their own, as it was taken for Windows.
   3. This branch is made from `main` and stands by itself. It can be pushed before or after the branch `fix/re-evaluation-2026-12-07`.
 - **Unverified:** everything here about macOS. No part of this has run there; the job is how that gets found out. Where this was written there is no macOS, and the tests of this change read the workflow file and run nothing of it.
+- **Since then:** the first run, 48001782028, on the push of `068d423` on 2026-12-08. The self-test, the golden tasks and the demo passed there, and of the unit tests 917 passed and one failed. `docs/design/macos-first-run.md` has the run and the fix (MAC-5, MAC-6). AC-004 is met: there was one run on macOS, and it is recorded.
 
 ## Why
 
