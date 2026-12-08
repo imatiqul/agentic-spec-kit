@@ -18,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from . import __version__, adapters, checks_gov, checks_trace, reports, selftest  # noqa: F401
+from . import __version__, adapters, checks_gov, checks_trace, reports, selftest, upstream  # noqa: F401
 from .checks_gov import DEFAULT_APPROVERS, decisions, gate_roles
 from .checks_trace import build_manifest
 from .core import (DECISIONS, GATES, KIT_DIR, PROFILE_GATES, PROFILES, REGISTRY, Context, KitError, Source,
@@ -664,6 +664,7 @@ def cmd_init(args) -> int:
             packs = ", ".join(args.pack or [])
             text = text.replace("__PACKS__", packs)
             text = text.replace("__HASH__", "false" if args.profile == "lite" else "true")
+            text = text.replace("__SPECKIT__", upstream.set_up_with(root))  # the release that set the project up (UPR-1)
         dest.write_text(text, encoding="utf-8", newline="\n")
         written.append(dest)
     for pack in args.pack or []:
@@ -785,6 +786,8 @@ def cmd_search(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """Every command, action and flag the kit accepts, with what the other extensions add."""
     p = argparse.ArgumentParser(prog="agentic", description=f"agentic-spec-kit {__version__}")
+    p.add_argument("--version", action="version", version=f"agentic-spec-kit {__version__}",
+                   help="print which kit this is, and stop (every part of the kit carries this one version)")
     p.add_argument("--root", default=".", help="repository root (default: current directory)")
     sub = p.add_subparsers(dest="cmd", required=True)
 

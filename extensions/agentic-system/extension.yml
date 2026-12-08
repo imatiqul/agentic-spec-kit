@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: "agentic-system"
   name: "Agentic Spec Kit — System"
-  version: "0.2.0"
+  version: "0.7.0"
   description: "A system map of services, data stores, contracts and shared components, with discovery, impact analysis, reviewers derived from what a change touches, and change packs for data, contracts, shared components and dependencies."
   author: "Atiqul Islam"
   repository: "https://github.com/imatiqul/agentic-spec-kit"
@@ -13,7 +13,7 @@ requires:
   speckit_version: ">=1.4.3"
   extensions:
     - id: "agentic"
-      version: ">=0.1.0"
+      version: ">=0.7.0"
 
 provides:
   commands:

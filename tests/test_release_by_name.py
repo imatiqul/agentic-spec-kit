@@ -1,0 +1,967 @@
+"""A release that installs by name (REL-7 to REL-14, docs/design/release-by-name.md).
+
+Each test is named after the acceptance criterion it proves. AC-001 to AC-004 run the two scripts under `scripts/` and
+read what they write; AC-008 and AC-009 read the documents. AC-007 reads the release workflow and, where bash, git and
+sha256sum are there, runs the scripts of its steps one by one, with a stand-in for `gh` and one for the tests. That is
+a rehearsal: the workflow itself has not run on GitHub, and no release exists.
+
+AC-005, AC-006 and AC-010 install the kit by name through the real Spec Kit, from a stand-in for GitHub's release host that
+runs inside the test, on 127.0.0.1: the same paths, the same two redirects, files served the same way. Its certificate
+is made by `openssl` for the run and trusted by that run alone; no key is kept in the repository. Every proxy setting
+points where nothing listens, so no address but the stand-in's can be reached. The three are skipped where `specify` or
+`openssl` is missing. What the stand-in cannot stand for: for an address on github.com, Spec Kit asks GitHub's API for
+the file first, and downloads from the address itself only when that fails. Here it is the second way that runs.
+
+On Windows, Spec Kit writes a workflow that it installs from a catalog for the first time with Windows line ends (REL-15).
+There an installed workflow is held to the kit's bytes or to the same lines with CR LF ends, and to nothing else; AC-011
+holds that comparison, and what a test says of a file that is not the kit's.
+
+Run: python -m pytest tests/test_release_by_name.py -q
+"""
+import hashlib
+import http.server
+import inspect
+import json
+import os
+import re
+import shlex
+import shutil
+import ssl
+import struct
+import subprocess
+import sys
+import tarfile
+import threading
+import zipfile
+import zlib
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+
+import test_install_walk as walk  # noqa: E402  (the newcomer's walk, and how to run a command)
+import test_releases as before    # noqa: E402  (what each profile installs, and an archive of the kit's files)
+
+run, said = walk.run, walk.said
+
+REPOSITORY = "https://github.com/imatiqul/agentic-spec-kit"
+SET_VERSION = ROOT / "scripts" / "set_version.py"
+BUILD = ROOT / "scripts" / "build_release.py"
+WORKFLOWS_OF_THE_PIPELINE = ROOT / ".github" / "workflows"
+RELEASE = WORKFLOWS_OF_THE_PIPELINE / "release.yml"
+KIT = ROOT / "extensions" / "agentic" / "scripts" / "agentic.py"
+
+# What a release is built from. A part added to the kit is added here, or the tests below fail.
+BUILT_FROM = ("extensions", "presets", "workflows", "steps", "bundles")
+EXTENSIONS = ["agentic", "agentic-connect", "agentic-hipaa", "agentic-mcp", "agentic-product", "agentic-quality",
+              "agentic-system", "agentic-team"]
+PRESETS = ["agentic-lite", "agentic-regulated", "agentic-standard"]
+WORKFLOWS = sorted(before.WORKFLOWS)
+STEP = "agentic-gate"
+BUNDLES = {"agentic-lite": "lite", "agentic-regulated": "regulated", "agentic-standard": "standard"}   # id: its folder
+KINDS = ("extensions", "presets", "workflows", "steps", "bundles")
+PLACES, FILES = 64, 25   # how many places hold a version of a part, and in how many files
+THREE_NUMBERS = r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+# The project's copies of the catalogs, which Spec Kit keeps for an hour (REL-11).
+CACHES = (".specify/extensions/.cache", ".specify/presets/.cache", ".specify/workflows/.cache", ".specify/workflows/steps/.cache")
+
+
+def read(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def load(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def kit_version(root: Path = ROOT) -> str:
+    """The version the kit's core package gives."""
+    text = (root / "extensions" / "agentic" / "scripts" / "agentic_kit" / "__init__.py").read_text(encoding="utf-8")
+    return re.search(r'^__version__ = "([^"]+)"', text, re.M).group(1)
+
+
+def versions(root: Path) -> list[tuple[str, str, str]]:
+    """Every place under `root` that holds a version of a part: (file, what it is, what it says). The manifests are
+    read as YAML and not with the patterns of set_version.py, so a place that script misses is still found here."""
+    found = []
+    for path in sorted(root.glob("extensions/*/extension.yml")):
+        rel, manifest = path.relative_to(root).as_posix(), load(path)
+        found.append((rel, "the extension", str(manifest["extension"]["version"])))
+        for needed in (manifest.get("requires") or {}).get("extensions") or []:
+            if str(needed["id"]).startswith("agentic"):
+                found.append((rel, f"requires {needed['id']}", str(needed["version"])))
+    for folder, key in (("presets", "preset"), ("workflows", "workflow"), ("steps", "step"), ("bundles", "bundle")):
+        for path in sorted(root.glob(f"{folder}/*/{key}.yml")):
+            rel, manifest = path.relative_to(root).as_posix(), load(path)
+            found.append((rel, f"the {key}", str(manifest[key]["version"])))
+            for kind, entries in ((manifest.get("provides") or {}).items() if key == "bundle" else ()):
+                found.extend((rel, f"lists {entry['id']} under {kind}", str(entry["version"])) for entry in entries or [])
+    for path in sorted(root.glob("extensions/*/scripts/*/__init__.py")):
+        match = re.search(r'^__version__ = "([^"]+)"', path.read_text(encoding="utf-8"), re.M)
+        if match:
+            found.append((path.relative_to(root).as_posix(), "the package", match.group(1)))
+    return found
+
+
+def not_at(version: str, found: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """The places that do not say `version`, or that version or later where one extension requires another."""
+    return [(rel, what, says) for rel, what, says in found if says != (f">={version}" if what.startswith("requires ") else version)]
+
+
+def copy_of_the_kit(tmp: Path, compiled: bool = False) -> Path:
+    """The folders a release is built from and the scripts, copied, with what Python compiled left behind unless asked for."""
+    kit = tmp / "kit"
+    for folder in (*BUILT_FROM, "scripts"):
+        shutil.copytree(ROOT / folder, kit / folder, ignore=None if compiled else shutil.ignore_patterns("__pycache__", "*.pyc"))
+    return kit
+
+
+def files_of(folder: Path) -> dict[str, Path]:
+    """A part's files by their path in it, without what Python or a file manager leaves beside them."""
+    return {path.relative_to(folder).as_posix(): path for path in sorted(folder.rglob("*"))
+            if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc" and path.name != ".DS_Store"}
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def release_files(version: str) -> list[str]:
+    """The name of every file a release holds."""
+    return sorted([*(f"extension-{name}-{version}.zip" for name in EXTENSIONS), *(f"preset-{name}-{version}.zip" for name in PRESETS),
+                   *(f"workflow-{name}-{version}.yml" for name in WORKFLOWS), f"step-{STEP}-{version}-step.yml",
+                   f"step-{STEP}-{version}-init.py", *(f"bundle-{name}-{version}.zip" for name in BUNDLES),
+                   *(f"{kind}.json" for kind in KINDS), "SHA256SUMS"])
+
+
+def build(kit: Path, out: Path, *more) -> Path:
+    """A release built by the scripts of `kit` from the files of `kit`."""
+    done = run([sys.executable, kit / "scripts" / "build_release.py", "--out", out, *more], kit)
+    assert done.returncode == 0, said(done)
+    return out
+
+
+@pytest.fixture(scope="module")
+def workshop(tmp_path_factory) -> Path:
+    return tmp_path_factory.mktemp("release")
+
+
+def built(workshop: Path) -> Path:
+    """A release of the kit's files as they are, with GitHub's addresses; built once for the tests that read it."""
+    out = workshop / "out"
+    return out if out.is_dir() else build(ROOT, out)
+
+
+# ── REL-7: one version ──────────────────────────────────────────────────────────────
+
+def test_AC_001_every_part_carries_the_kits_one_version_and_requires_the_others_at_it_or_later():
+    for folder, names in (("extensions", EXTENSIONS), ("presets", PRESETS), ("workflows", WORKFLOWS), ("steps", [STEP]),
+                          ("bundles", sorted(BUNDLES.values()))):
+        assert sorted(path.name for path in (ROOT / folder).iterdir() if path.is_dir()) == names, folder
+    version = kit_version()
+    assert re.fullmatch(THREE_NUMBERS, version), version
+    found = versions(ROOT)
+    assert (len(found), len({rel for rel, _, _ in found})) == (PLACES, FILES), "the places that hold a version of a part"
+    assert not not_at(version, found)
+    done = run([sys.executable, SET_VERSION, "--check"], ROOT)
+    assert done.returncode == 0 and version in done.stdout, said(done)
+
+
+def test_AC_001_set_version_writes_every_place_and_nothing_else_and_its_check_names_a_place_that_differs(tmp_path):
+    kit = copy_of_the_kit(tmp_path)
+    script = kit / "scripts" / "set_version.py"
+    done = run([sys.executable, script, "9.8.7"], kit)
+    assert done.returncode == 0, said(done)
+    found = versions(kit)
+    assert len(found) == PLACES and not not_at("9.8.7", found), not_at("9.8.7", found)
+    assert run([sys.executable, script, "--check"], kit).returncode == 0
+
+    # Nothing but those places changed: in each file as many lines differ as it has places, and no file elsewhere differs.
+    places = {rel: sum(1 for file, _, _ in found if file == rel) for rel, _, _ in found}
+    for folder in (*BUILT_FROM, "scripts"):
+        for rel, path in files_of(ROOT / folder).items():
+            was, now = path.read_text(encoding="utf-8").split("\n"), (kit / folder / rel).read_text(encoding="utf-8").split("\n")
+            assert len(was) == len(now), f"{folder}/{rel}"
+            assert sum(1 for a, b in zip(was, now) if a != b) == places.get(f"{folder}/{rel}", 0), f"{folder}/{rel}"
+    assert b"\r" not in (kit / "extensions" / "agentic" / "extension.yml").read_bytes(), "line ends stay as they were"
+
+    manifest = kit / "presets" / "agentic-lite" / "preset.yml"
+    text = manifest.read_text(encoding="utf-8")
+    assert text.count('version: "9.8.7"') == 1
+    manifest.write_text(text.replace('version: "9.8.7"', 'version: "9.8.6"'), encoding="utf-8", newline="\n")
+    done = run([sys.executable, script, "--check"], kit)
+    assert done.returncode == 1, said(done)
+    assert "presets/agentic-lite/preset.yml" in done.stdout.replace("\\", "/") and "9.8.6" in done.stdout, said(done)
+
+    # A manifest whose version no longer stands where the script looks is named too: its check does not pass over it.
+    manifest.write_text(text.replace("preset:\n", "preset:   \n"), encoding="utf-8", newline="\n")
+    assert load(manifest)["preset"]["version"] == "9.8.7", "the same manifest, to whoever reads YAML"
+    done = run([sys.executable, script, "--check"], kit)
+    assert done.returncode == 1 and "presets/agentic-lite/preset.yml" in (done.stdout + done.stderr).replace("\\", "/"), said(done)
+    manifest.write_text(text, encoding="utf-8", newline="\n")
+
+    held = {rel: path.read_bytes() for rel, path in files_of(kit).items()}
+    for wrong in (["9.8"], ["v9.8.7"], ["9.8.7-rc1"], ["9.08.7"], ["latest"], [""], [], ["9.8.6", "--check"]):
+        done = run([sys.executable, script, *wrong], kit)
+        assert done.returncode == 2, (wrong, said(done))
+        assert {rel: path.read_bytes() for rel, path in files_of(kit).items()} == held, f"`{' '.join(wrong)}` changed a file"
+
+
+# ── REL-8: the kit says which kit it is ─────────────────────────────────────────────
+
+def test_AC_002_the_kit_prints_its_version():
+    done = run([sys.executable, KIT, "--version"], ROOT)
+    assert done.returncode == 0 and done.stdout.strip() == f"agentic-spec-kit {kit_version()}", said(done)
+
+
+# ── REL-9: what a release holds, and the same bytes from the same files ─────────────
+
+def test_AC_003_a_release_holds_one_file_for_each_part_five_catalogs_and_the_checksums(workshop):
+    out, version = built(workshop), kit_version()
+    names = release_files(version)
+    assert len(names) == 25 and sorted(path.name for path in out.iterdir()) == names
+    # GitHub renames a file attached to a release when its name has other characters than these, and does not say which.
+    assert all(re.fullmatch(r"[A-Za-z0-9.-]+", name) and name[0].isalnum() and name[-1].isalnum() for name in names), names
+
+    for kind, ids, manifest in (("extension", EXTENSIONS, "extension.yml"), ("preset", PRESETS, "preset.yml")):
+        for name in ids:
+            part = files_of(ROOT / f"{kind}s" / name)
+            with zipfile.ZipFile(out / f"{kind}-{name}-{version}.zip") as packed:
+                assert manifest in packed.namelist(), f"{name}: the manifest is at the root of the archive"
+                assert packed.namelist() == sorted(part), f"{name}: the part's files, and no others, in one order"
+                for info in packed.infolist():
+                    assert packed.read(info) == part[info.filename].read_bytes(), (name, info.filename)
+                    assert (info.compress_type, info.date_time) == (zipfile.ZIP_STORED, (1980, 1, 1, 0, 0, 0)), (name, info.filename)
+    for name, folder in BUNDLES.items():
+        with zipfile.ZipFile(out / f"bundle-{name}-{version}.zip") as packed:
+            assert packed.namelist() == ["README.md", "bundle.yml"], name
+            for file in packed.namelist():
+                assert packed.read(file) == (ROOT / "bundles" / folder / file).read_bytes(), (name, file)
+    for name in WORKFLOWS:
+        assert (out / f"workflow-{name}-{version}.yml").read_bytes() == (ROOT / "workflows" / name / "workflow.yml").read_bytes(), name
+    for attached, file in (("step.yml", "step.yml"), ("init.py", "__init__.py")):
+        assert (out / f"step-{STEP}-{version}-{attached}").read_bytes() == (ROOT / "steps" / STEP / file).read_bytes(), file
+
+    sums = (out / "SHA256SUMS").read_bytes()
+    assert sums.endswith(b"\n") and b"\r" not in sums
+    assert sums.decode("utf-8").splitlines() == [f"{sha256(out / name)}  {name}" for name in names if name != "SHA256SUMS"]
+
+    # A folder that holds files is not built into: a release is these files and no others.
+    held = {path.name: path.read_bytes() for path in out.iterdir()}
+    done = run([sys.executable, BUILD, "--out", out], ROOT)
+    assert done.returncode == 2 and "not empty" in done.stderr, said(done)
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == held
+
+
+@pytest.mark.skipif(shutil.which("git") is None or not (ROOT / ".git").exists(),
+                    reason="an archive is made from a git checkout of the kit, and this is none")
+def test_AC_003_an_archive_of_the_commit_gives_the_same_bytes_as_the_checkout_whatever_the_file_times(workshop, tmp_path):
+    out = built(workshop)
+    tree, env = before.kit_tree(tmp_path)
+    archive = tmp_path / "kit.tar"
+    done = run(["git", "-c", "core.autocrlf=false", "archive", "--format=tar", "--prefix=agentic-spec-kit/", "-o", archive, tree], ROOT, env)
+    assert done.returncode == 0, said(done)
+    with tarfile.open(archive) as packed:
+        try:
+            packed.extractall(tmp_path / "unpacked", filter="data")
+        except TypeError:  # a Python from before the filter argument
+            packed.extractall(tmp_path / "unpacked")
+    kit = tmp_path / "unpacked" / "agentic-spec-kit"
+    assert not (kit / ".git").exists()
+    for path in kit.rglob("*"):
+        os.utime(path, (946684800, 946684800))   # the first second of the year 2000: not when the checkout's files were written
+    again = build(kit, tmp_path / "again")
+    assert sorted(path.name for path in again.iterdir()) == sorted(path.name for path in out.iterdir())
+    differ = [path.name for path in sorted(out.iterdir()) if path.read_bytes() != (again / path.name).read_bytes()]
+    assert not differ, f"not the same bytes from the checkout and from an archive of it: {differ}"
+
+
+def stored_zip(entries: list[tuple[str, bytes]]) -> bytes:
+    """A zip of stored files, written out from the format itself: what every system and every Python must give."""
+    out, central = b"", b""
+    for name, data in entries:
+        crc, size, raw = zlib.crc32(data), len(data), name.encode("utf-8")
+        local = struct.pack("<4s5H3I2H", b"PK\x03\x04", 20, 0, 0, 0, 0x21, crc, size, size, len(raw), 0) + raw
+        central += struct.pack("<4s6H3I5H2I", b"PK\x01\x02", 0x0314, 20, 0, 0, 0, 0x21, crc, size, size, len(raw), 0, 0, 0, 0,
+                               0o100644 << 16, len(out)) + raw
+        out += local + data
+    return out + central + struct.pack("<4s4H2IH", b"PK\x05\x06", 0, 0, len(entries), len(entries), len(central), len(out), 0)
+
+
+def test_AC_003_a_folder_of_two_fixed_files_gives_one_fixed_zip_on_every_system(tmp_path):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import build_release
+
+    folder = tmp_path / "part"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "sub" / "b.txt").write_bytes(b"two\n")
+    (folder / "a.txt").write_bytes(b"one\n")
+    (folder / "__pycache__").mkdir()
+    (folder / "__pycache__" / "a.cpython-312.pyc").write_bytes(b"compiled here, and no part of the kit")
+    (folder / "__pycache__" / "a.cpython-312.pyc.140234").write_bytes(b"what Python leaves when it is stopped while it compiles")
+    (folder / "sub" / "b.pyc").write_bytes(b"compiled beside its source")
+    (folder / "sub" / ".DS_Store").write_bytes(b"left by a file manager")
+    os.utime(folder / "a.txt", (1700000000, 1700000000))
+    build_release.archive(folder, tmp_path / "part.zip")
+    data = (tmp_path / "part.zip").read_bytes()
+    assert data == stored_zip([("a.txt", b"one\n"), ("sub/b.txt", b"two\n")])
+    assert hashlib.sha256(data).hexdigest() == "737d6b8735e9ffa71191bd1eda03009282c2bfef01dbb743338958dced77960c"
+
+
+def test_AC_003_no_release_is_built_while_the_parts_versions_differ(tmp_path):
+    kit = copy_of_the_kit(tmp_path)
+    manifest = kit / "workflows" / "agentic-sdd" / "workflow.yml"
+    text = manifest.read_text(encoding="utf-8")
+    changed = re.sub(r'(?m)^(  version: )"[^"]+"', r'\1"99.0.0"', text, count=1)
+    assert changed != text
+    manifest.write_text(changed, encoding="utf-8", newline="\n")
+    out = tmp_path / "out"
+    done = run([sys.executable, kit / "scripts" / "build_release.py", "--out", out], kit)
+    assert done.returncode == 1, said(done)
+    assert "workflows/agentic-sdd/workflow.yml" in (done.stdout + done.stderr).replace("\\", "/") and "99.0.0" in done.stdout + done.stderr, said(done)
+    assert not out.exists() or not list(out.iterdir()), "no catalog and no archive is written"
+
+
+# ── REL-10: the catalogs ────────────────────────────────────────────────────────────
+
+def catalogs_of(out: Path) -> dict[str, dict]:
+    return {kind: json.loads((out / f"{kind}.json").read_text(encoding="utf-8")) for kind in KINDS}
+
+
+def test_AC_004_each_catalog_lists_every_part_of_its_kind_with_the_address_and_checksum_of_its_built_file(workshop, tmp_path):
+    out, version = built(workshop), kit_version()
+    files, latest = f"{REPOSITORY}/releases/download/v{version}", f"{REPOSITORY}/releases/latest/download"
+    catalogs = catalogs_of(out)
+    for kind, catalog in catalogs.items():
+        assert list(catalog) == ["schema_version", "catalog_url", kind], f"{kind}: no date, so two builds of the same files are the same"
+        assert (catalog["schema_version"], catalog["catalog_url"]) == ("1.0", f"{latest}/{kind}.json")
+        assert (out / f"{kind}.json").read_bytes().endswith(b"}\n") and b"\r" not in (out / f"{kind}.json").read_bytes()
+        for name, entry in catalog[kind].items():
+            assert (entry["id"], entry["version"], entry["repository"]) == (name, version, REPOSITORY), (kind, name)
+            assert all(isinstance(entry.get(field), str) and entry[field] for field in ("name", "description", "author", "license")), (kind, name)
+            assert entry.get("verified", False) is False, f"{kind} {name}: verified is upstream's word to give"
+
+    for kind, ids, folder in (("extension", EXTENSIONS, "extensions"), ("preset", PRESETS, "presets")):
+        assert list(catalogs[folder][folder]) == ids
+        for name, entry in catalogs[folder][folder].items():
+            manifest, file = load(ROOT / folder / name / f"{kind}.yml"), f"{kind}-{name}-{version}.zip"
+            assert (entry["download_url"], entry["sha256"]) == (f"{files}/{file}", sha256(out / file)), name
+            assert (entry["name"], entry["description"], entry["requires"]) == (manifest[kind]["name"], manifest[kind]["description"], manifest["requires"]), name
+    needs = {needed["id"]: needed["version"] for needed in catalogs["extensions"]["extensions"]["agentic-connect"]["requires"]["extensions"]}
+    assert needs == {"agentic": f">={version}", "agentic-product": f">={version}"}
+
+    assert list(catalogs["workflows"]["workflows"]) == WORKFLOWS
+    for name, entry in catalogs["workflows"]["workflows"].items():
+        manifest, file = load(ROOT / "workflows" / name / "workflow.yml"), f"workflow-{name}-{version}.yml"
+        assert (entry["url"], entry["sha256"]) == (f"{files}/{file}", sha256(out / file)), name
+        assert (entry["name"], entry["requires"]) == (manifest["workflow"]["name"], manifest["requires"]), name
+
+    assert list(catalogs["steps"]["steps"]) == [STEP]
+    step = catalogs["steps"]["steps"][STEP]
+    assert (step["step_yml_url"], step["init_url"]) == (f"{files}/step-{STEP}-{version}-step.yml", f"{files}/step-{STEP}-{version}-init.py")
+    # Spec Kit looks the checksums up under the names it stores the two files by, not under the names they are attached by.
+    assert step["sha256"] == {"step.yml": sha256(out / f"step-{STEP}-{version}-step.yml"),
+                              "__init__.py": sha256(out / f"step-{STEP}-{version}-init.py")}
+
+    assert list(catalogs["bundles"]["bundles"]) == sorted(BUNDLES)
+    for name, entry in catalogs["bundles"]["bundles"].items():
+        manifest, file = load(ROOT / "bundles" / BUNDLES[name] / "bundle.yml"), f"bundle-{name}-{version}.zip"
+        assert (entry["download_url"], entry["sha256"]) == (f"{files}/{file}", sha256(out / file)), name
+        assert entry["provides"] == {kind: len(manifest["provides"][kind]) for kind in ("extensions", "presets", "steps", "workflows")}, name
+        assert entry["requires"] == {"speckit_version": manifest["requires"]["speckit_version"]}, name
+        assert (entry["name"], entry["role"], entry["description"]) == tuple(manifest["bundle"][field] for field in ("name", "role", "description")), name
+
+    # With --base, another address stands where the repository's stood, in the files' addresses and in the catalogs' own.
+    elsewhere = "https://127.0.0.1:8443/someone/a-stand-in"
+    other = catalogs_of(build(ROOT, tmp_path / "elsewhere", "--base", elsewhere + "/"))
+    for kind in KINDS:
+        assert json.dumps(other[kind]) == json.dumps(catalogs[kind]).replace(f"{REPOSITORY}/releases/", f"{elsewhere}/releases/"), kind
+        assert f"{elsewhere}/releases/latest/download/{kind}.json" in json.dumps(other[kind])
+    done = run([sys.executable, BUILD, "--out", tmp_path / "plain", "--base", "http://127.0.0.1:8080/someone/a-stand-in"], ROOT)
+    assert done.returncode == 2 and not (tmp_path / "plain").exists(), said(done)   # Spec Kit reads a catalog from an https address alone
+
+
+# ── REL-11: installed by name, through the real Spec Kit, from a stand-in for GitHub ─
+
+def openssl_program():
+    """openssl, and on Windows the one that comes with Git where the path has none."""
+    found = shutil.which("openssl")
+    if not found and os.name == "nt" and shutil.which("git"):
+        for folder in Path(shutil.which("git")).resolve().parents[:3]:
+            for rel in ("usr/bin/openssl.exe", "mingw64/bin/openssl.exe"):
+                if (folder / rel).is_file():
+                    return str(folder / rel)
+    return found
+
+
+OPENSSL = openssl_program()
+needs_the_stand_in = pytest.mark.skipif(shutil.which("specify") is None or OPENSSL is None,
+                                        reason="installing by name needs Spec Kit's `specify` program, and `openssl` for the stand-in's certificate")
+
+
+@pytest.fixture(scope="module")
+def certificate(tmp_path_factory) -> tuple[Path, Path]:
+    """A certificate for 127.0.0.1 and its key, made for this run and for nothing else."""
+    folder = tmp_path_factory.mktemp("tls")
+    (folder / "openssl.cnf").write_text(
+        "[req]\ndistinguished_name = name\nx509_extensions = for_the_stand_in\nprompt = no\n[name]\nCN = 127.0.0.1\n"
+        "[for_the_stand_in]\nsubjectAltName = IP:127.0.0.1\nbasicConstraints = critical, CA:TRUE\n"
+        "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid:always\n", encoding="utf-8", newline="\n")
+    done = run([OPENSSL, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", folder / "openssl.cnf",
+                "-keyout", folder / "key.pem", "-out", folder / "cert.pem"], folder)
+    if done.returncode != 0 or not (folder / "cert.pem").is_file():
+        pytest.skip(f"openssl made no certificate for the stand-in: {said(done)}")
+    return folder / "cert.pem", folder / "key.pem"
+
+
+class Host:
+    """GitHub's release host, stood in for on this machine.
+
+    `web` answers as github.com does. It sends <repository>/releases/latest/download/<file> on to the newest release's
+    <repository>/releases/download/<tag>/<file>, and that on to `files`, a second server, at an address that does not
+    name the file and carries a query: as GitHub sends a download on to the host that stores it. There the file comes
+    as application/octet-stream. Everything else is not found."""
+    REPOSITORY = "/imatiqul/agentic-spec-kit"
+
+    def __init__(self, cert: Path, key: Path):
+        self.releases: dict[str, Path] = {}      # tag: the folder that release was built into
+        self.latest = None
+        self.stored: list[tuple[str, str]] = []  # what each address on `files` gives: (tag, file)
+        self.asked: list[str] = []               # every path asked for, in order
+        self.lock = threading.Lock()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(str(cert), str(key))
+        host = self
+
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                host.answer(self)
+
+            def log_message(self, *args):
+                pass
+
+        self.servers = []
+        for _ in range(2):
+            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+            server.daemon_threads = True
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.servers.append(server)
+        self.web, self.files = (f"https://127.0.0.1:{server.server_address[1]}" for server in self.servers)
+        self.base = self.web + self.REPOSITORY
+
+    def publish(self, tag: str, folder: Path) -> None:
+        self.releases[tag], self.latest = folder, tag
+
+    def stop(self) -> None:
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+
+    @staticmethod
+    def send_on(request, address: str) -> None:
+        request.send_response(302)
+        request.send_header("Location", address)
+        request.send_header("Content-Length", "0")
+        request.end_headers()
+
+    def answer(self, request) -> None:
+        path = request.path.partition("?")[0]
+        words = path.split("/")
+        on_web = request.server is self.servers[0]
+        with self.lock:
+            self.asked.append(request.path)
+            if on_web and path.startswith(f"{self.REPOSITORY}/releases/latest/download/") and len(words) == 7 and self.latest:
+                return self.send_on(request, f"{self.base}/releases/download/{self.latest}/{words[6]}")
+            if on_web and path.startswith(f"{self.REPOSITORY}/releases/download/") and len(words) == 7 \
+                    and words[5] in self.releases and (self.releases[words[5]] / words[6]).is_file():
+                self.stored.append((words[5], words[6]))
+                return self.send_on(request, f"{self.files}/github-production-release-asset/1/{len(self.stored) - 1}"
+                                             f"?sp=r&rscd=attachment%3B+filename%3D{words[6]}&rsct=application%2Foctet-stream")
+            if not on_web and path.startswith("/github-production-release-asset/1/") and words[-1].isdigit() and int(words[-1]) < len(self.stored):
+                tag, name = self.stored[int(words[-1])]
+                data = (self.releases[tag] / name).read_bytes()
+                request.send_response(200)
+                request.send_header("Content-Type", "application/octet-stream")
+                request.send_header("Content-Disposition", f"attachment; filename={name}")
+                request.send_header("Content-Length", str(len(data)))
+                request.end_headers()
+                request.wfile.write(data)
+                return None
+        return request.send_error(404)
+
+
+def reaching_the_stand_in_alone(cert: Path, tmp: Path) -> dict:
+    """The environment of a `specify` that trusts the stand-in's certificate and can reach no other address."""
+    env = {name: value for name, value in os.environ.items() if not name.upper().startswith("SPECKIT_") and not name.upper().endswith("_PROXY")}
+    nowhere = "http://127.0.0.1:9"   # the discard port: nothing listens there
+    env.update(HTTPS_PROXY=nowhere, HTTP_PROXY=nowhere, ALL_PROXY=nowhere, NO_PROXY="127.0.0.1", SSL_CERT_FILE=str(cert), COLUMNS="200",
+               GH_CONFIG_DIR=str(tmp / "no-gh-sign-in"), GH_TOKEN="", GITHUB_TOKEN="")
+    if os.name != "nt":   # there a variable's name is the same in either case
+        env.update(https_proxy=nowhere, http_proxy=nowhere, all_proxy=nowhere, no_proxy="127.0.0.1")
+    return env
+
+
+def by_name_lines() -> list[list[str]]:
+    """The `specify` lines of the install guide's section on installing by name, word for word."""
+    section = re.search(r"^### Install by name\n(.*?)(?=^#{2,3} )", read("docs/install.md"), re.S | re.M)
+    assert section, "docs/install.md has no section on installing by name"
+    return [shlex.split(line.split("  #")[0]) for line in section.group(1).splitlines() if line.startswith("specify ")]
+
+
+def a_project_with_the_catalogs(tmp: Path, host: Host, env: dict) -> Path:
+    """A new Spec Kit project that added the five catalogs with the lines the install guide gives, the stand-in in GitHub's place."""
+    tmp.mkdir(parents=True, exist_ok=True)
+    done = run(["specify", "init", "shop", "--integration", "claude", "--non-interactive", "--ignore-agent-tools"], tmp, env)
+    assert done.returncode == 0, said(done)
+    added = [line for line in by_name_lines() if "catalog" in line and "add" in line]
+    assert len(added) == 5, added
+    for line in added:
+        assert sum(1 for word in line if word.startswith(f"{REPOSITORY}/releases/latest/download/")) == 1, line
+        done = run([word.replace(REPOSITORY, host.base) for word in line], tmp / "shop", env)
+        assert done.returncode == 0, (line, said(done))
+    return tmp / "shop"
+
+
+def is_the_kits_workflow(installed: bytes, kits: bytes, on_windows: bool = os.name == "nt") -> bool:
+    """Whether a workflow's file that Spec Kit installed from a catalog is the kit's (REL-15).
+
+    The kit's bytes, on every system. On Windows also the same bytes with each line end written as CR LF: where the project
+    has no file of that workflow yet, Spec Kit writes it through a file it does not open as binary, and Windows then writes
+    it as text. A workflow from a folder, an extension, a preset and the step's two files are written as bytes on every system."""
+    return installed == kits or (on_windows and installed == kits.replace(b"\n", b"\r\n"))
+
+
+def how_it_differs(installed: bytes, kits: bytes) -> str:
+    """What to say of a file that is not the kit's, where nobody can open it: a run on GitHub leaves its log and no file."""
+    lines, the_kits = installed.replace(b"\r\n", b"\n").split(b"\n"), kits.split(b"\n")
+    first = next((at for at, (one, other) in enumerate(zip(lines, the_kits), 1) if one != other), min(len(lines), len(the_kits)) + 1)
+    cr_lf, ends = installed.count(b"\r\n"), installed.count(b"\n")   # counted here: Python 3.10 takes no backslash inside the braces of an f-string
+    return (f"{len(installed)} bytes, the kit's has {len(kits)}; {cr_lf} of its {ends} line ends are CR LF; "
+            + ("the lines are the kit's" if lines == the_kits else f"line {first} is the first that is not the kit's"))
+
+
+def not_as_the_kit_has_it(project: Path, profile: str, kit: Path = ROOT, on_windows: bool = os.name == "nt") -> dict[str, str]:
+    """Where what is installed in `project` differs from the parts of `profile` in `kit`, and how: a file missing, added or changed.
+    Every file is held to the kit's bytes; a workflow's file is held as `is_the_kits_workflow` holds it."""
+    pairs = [*((f".specify/extensions/{name}", f"extensions/{name}") for name in before.EXTENSIONS[profile]),
+             (f".specify/presets/agentic-{profile}", f"presets/agentic-{profile}"),
+             *((f".specify/workflows/{name}", f"workflows/{name}") for name in before.WORKFLOWS),
+             *((f".specify/workflows/steps/{STEP}/{file}", f"steps/{STEP}/{file}") for file in ("step.yml", "__init__.py"))]
+    differ = {}
+    for installed, part in pairs:
+        there, here = ({"": path} if path.is_file() else files_of(path) for path in (project / installed, kit / part))   # one of the step's two files, or a part's folder
+        for rel in sorted(set(there) | set(here)):
+            name = f"{installed}/{rel}".rstrip("/")
+            if rel not in there or rel not in here:
+                differ[name] = "not installed" if rel in here else "no file of the kit's"
+                continue
+            is_installed, kits = there[rel].read_bytes(), here[rel].read_bytes()
+            if not (is_the_kits_workflow(is_installed, kits, on_windows) if part.startswith("workflows/") else is_installed == kits):
+                differ[name] = how_it_differs(is_installed, kits)
+    return differ
+
+
+@pytest.fixture(scope="module")
+def host(certificate):
+    """The stand-in, for the tests that publish one release there and leave it."""
+    stand_in = Host(*certificate)
+    try:
+        yield stand_in
+    finally:
+        stand_in.stop()
+
+
+def published(host: Host, kit: Path, out: Path) -> str:
+    """A release of `kit` built for the stand-in and published there as the newest; its version."""
+    version = kit_version(kit)
+    host.publish(f"v{version}", out if out.is_dir() else build(kit, out, "--base", host.base))
+    return version
+
+
+@needs_the_stand_in
+def test_AC_005_the_lite_bundle_installs_by_name_file_for_file_and_the_newcomers_walk_passes_there(host, certificate, workshop, tmp_path):
+    version = published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    project = a_project_with_the_catalogs(tmp_path / "lite", host, env)
+    assert ["specify", "bundle", "install", "agentic-lite"] in by_name_lines(), "the guide's own line"
+    done = run(["specify", "bundle", "install", "agentic-lite"], project, env)
+    assert done.returncode == 0, said(done)
+    assert not not_as_the_kit_has_it(project, "lite")
+    for name in set(before.EXTENSIONS["standard"]) - set(before.EXTENSIONS["lite"]):
+        assert not (project / ".specify" / "extensions" / name).exists(), f"{name} is no part of Lite"
+
+    # The whole way GitHub sends a download: the newest release's address, that release's, and the host that stores files.
+    assert f"{host.REPOSITORY}/releases/latest/download/bundles.json" in host.asked
+    assert f"{host.REPOSITORY}/releases/download/v{version}/extension-agentic-{version}.zip" in host.asked
+    assert sum(1 for path in host.asked if path.startswith("/github-production-release-asset/")) >= 7 + 5, "seven parts and five catalogs"
+
+    def kit(*words):
+        return run([sys.executable, walk.KIT, *words], project, env)
+
+    done = kit("--version")
+    assert done.returncode == 0 and done.stdout.strip() == f"agentic-spec-kit {version}", said(done)
+    given = {"project": project, "kit": kit}
+    steps = [step for name, step in vars(walk).items() if name.startswith("test_") and callable(step)]
+    assert len(steps) >= 5, "the newcomer's walk, as tests/test_install_walk.py has it"
+    for step in steps:
+        step(**{name: given[name] for name in inspect.signature(step).parameters})
+
+
+@needs_the_stand_in
+def test_AC_005_the_standard_and_regulated_bundles_and_the_mcp_extension_install_by_name(host, certificate, workshop, tmp_path):
+    version = published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    for profile, extensions in (("standard", 6), ("regulated", 7)):
+        project = a_project_with_the_catalogs(tmp_path / profile, host, env)
+        done = run(["specify", "bundle", "install", f"agentic-{profile}"], project, env)
+        assert done.returncode == 0, (profile, said(done))
+        assert len(before.EXTENSIONS[profile]) == extensions and not not_as_the_kit_has_it(project, profile), profile
+        assert (project / ".specify" / "extensions" / "agentic-hipaa").exists() == (profile == "regulated"), "the HIPAA pack comes with Regulated alone"
+
+    assert not (project / ".specify" / "extensions" / "agentic-mcp").exists(), "no bundle brings the MCP server"
+    assert ["specify", "extension", "add", "agentic-mcp"] in by_name_lines(), "the guide's own line"
+    done = run(["specify", "extension", "add", "agentic-mcp"], project, env)
+    assert done.returncode == 0, said(done)
+    there, here = files_of(project / ".specify" / "extensions" / "agentic-mcp"), files_of(ROOT / "extensions" / "agentic-mcp")
+    assert sorted(there) == sorted(here) and all(there[rel].read_bytes() == here[rel].read_bytes() for rel in here)
+    assert f"{host.REPOSITORY}/releases/download/v{version}/extension-agentic-mcp-{version}.zip" in host.asked
+
+
+@needs_the_stand_in
+def test_AC_006_a_newer_release_reaches_a_project_with_bundle_update_once_its_copies_of_the_catalogs_are_gone(certificate, tmp_path):
+    host = Host(*certificate)   # a host of its own: its newest release changes under the project
+    try:
+        version = published(host, ROOT, tmp_path / "first")
+        env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+        project = a_project_with_the_catalogs(tmp_path / "project", host, env)
+        done = run(["specify", "bundle", "install", "agentic-lite"], project, env)
+        assert done.returncode == 0, said(done)
+
+        newer = kit_version().rsplit(".", 1)[0] + f".{int(kit_version().rsplit('.', 1)[1]) + 1}"
+        kit = copy_of_the_kit(tmp_path)
+        done = run([sys.executable, kit / "scripts" / "set_version.py", newer], kit)
+        assert done.returncode == 0, said(done)
+        assert published(host, kit, tmp_path / "second") == newer and host.latest == f"v{newer}"
+
+        done = run(["specify", "bundle", "update", "agentic-lite"], project, env)
+        told = " ".join((done.stdout + done.stderr).split())
+        assert done.returncode == 1 and newer in told and version in told, said(done)   # the version the bundle pins, and the one the remembered catalog has
+        assert not not_as_the_kit_has_it(project, "lite"), "what is installed is still the first release"
+
+        for cache in CACHES:
+            assert (project / cache).is_dir(), f"Spec Kit keeps no {cache}: where does it keep that catalog now?"
+            shutil.rmtree(project / cache)
+        done = run(["specify", "bundle", "update", "agentic-lite"], project, env)
+        assert done.returncode == 0, said(done)
+        done = run([sys.executable, walk.KIT, "--version"], project, env)
+        assert done.returncode == 0 and done.stdout.strip() == f"agentic-spec-kit {newer}", said(done)
+        assert not not_as_the_kit_has_it(project, "lite", kit), "every part is the newer release's, file for file"
+    finally:
+        host.stop()
+
+
+@needs_the_stand_in
+def test_AC_010_a_file_that_is_not_what_its_catalog_says_is_refused_whatever_its_kind(certificate, tmp_path):
+    host = Host(*certificate)   # a host of its own: its files change under the project
+    try:
+        version = published(host, ROOT, tmp_path / "release")
+        env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+        project = a_project_with_the_catalogs(tmp_path / "project", host, env)
+        parts = [".specify/extensions/agentic", ".specify/extensions/agentic-team", ".specify/presets/agentic-lite",
+                 f".specify/workflows/steps/{STEP}", *(f".specify/workflows/{name}" for name in WORKFLOWS)]
+        for kind, name in (("an extension's archive", f"extension-agentic-team-{version}.zip"), ("a preset's archive", f"preset-agentic-lite-{version}.zip"),
+                           ("a workflow's file", f"workflow-agentic-sdd-team-{version}.yml"), ("one of the step's two files", f"step-{STEP}-{version}-init.py"),
+                           ("a bundle's archive", f"bundle-agentic-lite-{version}.zip")):
+            file = tmp_path / "release" / name
+            as_built = file.read_bytes()
+            if name.endswith(".zip"):   # the same archive with one file more: a zip any reader takes, and not the bytes the catalog knows
+                with zipfile.ZipFile(file) as packed:
+                    entries = [(info.filename, packed.read(info)) for info in packed.infolist()]
+                file.write_bytes(stored_zip(sorted([*entries, ("zz-added-after-the-build.md", b"no part of the kit\n")])))
+            else:
+                file.write_bytes(as_built + b"\n# one line more than the catalog knows of\n")
+            done = run(["specify", "bundle", "install", "agentic-lite"], project, env)
+            file.write_bytes(as_built)
+            assert done.returncode == 1, (kind, said(done))
+            assert [part for part in parts if (project / part).exists()] == [], f"{kind} was changed, and a part of the bundle stayed installed"
+        done = run(["specify", "bundle", "install", "agentic-lite"], project, env)
+        assert done.returncode == 0 and not not_as_the_kit_has_it(project, "lite"), said(done)   # as built, the same project takes it
+    finally:
+        host.stop()
+
+
+# ── REL-15: what Spec Kit writes on Windows ─────────────────────────────────────────
+
+def test_AC_011_an_installed_workflow_is_the_kits_bytes_or_on_windows_the_same_lines_with_cr_lf(tmp_path):
+    for name in WORKFLOWS:
+        kits = (ROOT / "workflows" / name / "workflow.yml").read_bytes()
+        assert b"\r" not in kits and kits.count(b"\n") > 10, f"{name}: the kit has it with LF line ends"
+        as_windows_writes_text = kits.replace(b"\n", b"\r\n")
+        for on_windows in (False, True):
+            assert is_the_kits_workflow(kits, kits, on_windows), "the same bytes, on any system"
+            assert is_the_kits_workflow(as_windows_writes_text, kits, on_windows) is on_windows, "CR LF line ends: on Windows, and nowhere else"
+            assert b"workflow" in kits
+            for what, other in (("one line end alone is CR LF", kits.replace(b"\n", b"\r\n", 1)),
+                                ("one line end alone is LF", as_windows_writes_text.replace(b"\r\n", b"\n", 1)),
+                                ("a line is added", kits + b"# one line more\n"),
+                                ("a line is added, with CR LF", as_windows_writes_text + b"# one line more\r\n"),
+                                ("the last line end is missing", kits[:-1]),
+                                ("the last line end is missing, with CR LF", as_windows_writes_text[:-2]),
+                                ("a line ends in CR CR LF", as_windows_writes_text.replace(b"\r\n", b"\r\r\n", 1)),
+                                ("every line ends in CR CR LF", as_windows_writes_text.replace(b"\n", b"\r\n")),
+                                ("every line ends in CR alone", kits.replace(b"\n", b"\r")),
+                                ("a letter is changed", kits.replace(b"workflow", b"workfl0w", 1)),
+                                ("a letter is changed, with CR LF", as_windows_writes_text.replace(b"workflow", b"workfl0w", 1)),
+                                ("the file is empty", b"")):
+                assert other not in (kits, as_windows_writes_text) and not is_the_kits_workflow(other, kits, on_windows), f"{name}: {what}"
+    assert is_the_kits_workflow.__defaults__ == not_as_the_kit_has_it.__defaults__[-1:] == (os.name == "nt",), "by default, the system the test runs on"
+
+    # What a test says of a file that is not the kit's: both sizes, its line ends, and the first line that is not the kit's.
+    kits = b"one\ntwo\nthree\n"
+    assert how_it_differs(b"one\r\ntwo\r\nthree\r\n", kits) == "17 bytes, the kit's has 14; 3 of its 3 line ends are CR LF; the lines are the kit's"
+    assert how_it_differs(b"one\r\ntwo\nthree\n", kits) == "15 bytes, the kit's has 14; 1 of its 3 line ends are CR LF; the lines are the kit's"
+    assert how_it_differs(b"one\ntwo\nthr3e\n", kits) == "14 bytes, the kit's has 14; 0 of its 3 line ends are CR LF; line 3 is the first that is not the kit's"
+    assert how_it_differs(b"one\r\ntw0\r\nthr3e\r\n", kits) == "17 bytes, the kit's has 14; 3 of its 3 line ends are CR LF; line 2 is the first that is not the kit's"
+    assert how_it_differs(b"one\ntwo\nthree\nfour\n", kits) == "19 bytes, the kit's has 14; 0 of its 4 line ends are CR LF; line 4 is the first that is not the kit's"
+    assert how_it_differs(b"one\ntwo\nthree", kits) == "13 bytes, the kit's has 14; 0 of its 2 line ends are CR LF; line 4 is the first that is not the kit's"
+    assert how_it_differs(b"one\r\r\ntwo\nthree\n", kits) == "16 bytes, the kit's has 14; 1 of its 3 line ends are CR LF; line 1 is the first that is not the kit's"
+    assert how_it_differs(b"", kits) == "0 bytes, the kit's has 14; 0 of its 0 line ends are CR LF; line 1 is the first that is not the kit's"
+
+    # Only a workflow is held this way. A folder laid out as a project with the Lite parts in it, each file the kit's bytes:
+    project, compiled = tmp_path / "project", shutil.ignore_patterns("__pycache__", "*.pyc")
+    for name in before.EXTENSIONS["lite"]:
+        shutil.copytree(ROOT / "extensions" / name, project / ".specify" / "extensions" / name, ignore=compiled)
+    shutil.copytree(ROOT / "presets" / "agentic-lite", project / ".specify" / "presets" / "agentic-lite", ignore=compiled)
+    shutil.copytree(ROOT / "steps" / STEP, project / ".specify" / "workflows" / "steps" / STEP, ignore=compiled)
+    for name in WORKFLOWS:
+        shutil.copytree(ROOT / "workflows" / name, project / ".specify" / "workflows" / name, ignore=compiled)
+    assert not_as_the_kit_has_it(project, "lite", on_windows=False) == {} == not_as_the_kit_has_it(project, "lite", on_windows=True)
+
+    def with_cr_lf(rel: str) -> str:
+        kits = (project / rel).read_bytes()
+        (project / rel).write_bytes(kits.replace(b"\n", b"\r\n"))
+        ends = kits.count(b"\n")
+        assert ends > 2 and b"\r" not in kits, rel
+        return f"{len(kits) + ends} bytes, the kit's has {len(kits)}; {ends} of its {ends} line ends are CR LF; the lines are the kit's"
+
+    workflow = ".specify/workflows/agentic-sdd-team/workflow.yml"
+    said_of_it = with_cr_lf(workflow)
+    assert not_as_the_kit_has_it(project, "lite", on_windows=True) == {}
+    assert not_as_the_kit_has_it(project, "lite", on_windows=False) == {workflow: said_of_it}
+    changed = {}
+    for rel in (".specify/extensions/agentic/extension.yml", ".specify/extensions/agentic-team/scripts/agentic_kit_team/__init__.py",
+                ".specify/presets/agentic-lite/preset.yml", f".specify/workflows/steps/{STEP}/step.yml", f".specify/workflows/steps/{STEP}/__init__.py"):
+        changed[rel] = with_cr_lf(rel)
+        assert not_as_the_kit_has_it(project, "lite", on_windows=True) == changed, f"{rel}: no file but a workflow's may have other line ends"
+    assert not_as_the_kit_has_it(project, "lite", on_windows=False) == {**changed, workflow: said_of_it}
+
+    # A file that is missing, and one that the kit does not have, are named with which of the two they are.
+    (project / ".specify/extensions/agentic-team/extension.yml").unlink()
+    (project / ".specify/workflows/agentic-sdd/left-behind.tmp").write_bytes(b"no file of the kit's\n")
+    (project / f".specify/workflows/steps/{STEP}/step.yml").unlink()
+    found = not_as_the_kit_has_it(project, "lite", on_windows=True)
+    assert found == {**{rel: said for rel, said in changed.items() if not rel.endswith("/step.yml")}, ".specify/extensions/agentic-team/extension.yml": "not installed",
+                     ".specify/workflows/agentic-sdd/left-behind.tmp": "no file of the kit's", f".specify/workflows/steps/{STEP}/step.yml": "not installed"}
+
+    for rel in ("docs/limits.md", "docs/install.md", *(f"bundles/{folder}/README.md" for folder in BUNDLES.values())):
+        text = " ".join(read(rel).split())
+        assert "with Windows line ends" in text and "workflow" in text, f"{rel} does not say what Spec Kit writes on Windows"
+
+
+# ── REL-12: the release workflow ────────────────────────────────────────────────────
+
+def test_AC_007_the_release_workflow_runs_on_a_tag_alone_and_only_a_job_that_runs_no_test_can_write():
+    assert RELEASE.is_file(), "there is no .github/workflows/release.yml"
+    text, workflow = RELEASE.read_text(encoding="utf-8"), load(RELEASE)
+    on = workflow.get("on", workflow.get(True))   # YAML reads a bare `on` as the truth value
+    assert on == {"push": {"tags": ["v*"]}}, on
+    assert workflow["permissions"] == {"contents": "read"}
+    assert list(workflow["jobs"]) == ["tested", "draft"]
+    tested, draft = workflow["jobs"]["tested"], workflow["jobs"]["draft"]
+    assert "permissions" not in tested, "the job that runs the tests and Spec Kit can do what the workflow can: read"
+    assert draft["permissions"] == {"contents": "write"} and draft["needs"] == "tested"
+    assert len(re.findall(r"^\s*[a-z-]+:\s*write\b", text, re.M)) == 1, "and no other write permission anywhere in the file"
+
+    pinned = {step["uses"] for other in load(WORKFLOWS_OF_THE_PIPELINE / "tests.yml")["jobs"].values() for step in other["steps"] if "uses" in step}
+    for name, job in workflow["jobs"].items():
+        assert job["runs-on"] == "ubuntu-24.04" and isinstance(job.get("timeout-minutes"), int), name
+        uses = [step["uses"] for step in job["steps"] if "uses" in step]
+        assert uses and set(uses) <= pinned, f"{name}: every action is one tests.yml uses, at the same commit"
+        assert all(len(action.split("@")[1]) == 40 for action in uses), f"{name}: and each is named by a commit"
+        checkout = next(step for step in job["steps"] if "actions/checkout@" in str(step.get("uses")))
+        # No credential stays in a checkout. The job that tests has the history, to look for the commit on main.
+        assert checkout["with"] == ({"persist-credentials": False, "fetch-depth": 0} if name == "tested" else {"persist-credentials": False}), name
+        assert all("${{" not in str(step.get("run", "")) for step in job["steps"]), f"{name}: a value reaches a command through the environment, never pasted into it"
+
+    assert "secrets." not in text and "pull_request" not in text and "workflow_dispatch" not in text and "schedule" not in text
+    assert text.count("github.token") == 1, "the token is named once"
+    assert not re.search(r"gh release (edit|upload|delete)|--draft=false|--latest\b", text), "nothing publishes the draft"
+
+    def at(runs: list[str], pattern: str) -> int:
+        found = [index for index, script in enumerate(runs) if re.search(pattern, script)]
+        assert len(found) == 1, f"one step with `{pattern}`: {found}"
+        return found[0]
+
+    # The job that can write: PyYAML alone, no test, the files that were tested or none, and the token for its last step.
+    steps = draft["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    assert [step for step in [*tested["steps"], *steps] if "github.token" in json.dumps(step)] == [steps[-1]], "the token goes to the last step alone"
+    assert steps[-1]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert re.search(r"\bgh release create\b[^\n]*--draft\b", runs[-1]) and "--verify-tag" in runs[-1], runs[-1]
+    assert [script for script in runs if "pip install" in script] == ['python -m pip install "pyyaml==6.0.3"']
+    assert not any(word in script for script in runs for word in ("pytest", "specify", "agentic.py")), "no test and no Spec Kit where the token is"
+    again = at(runs, r"scripts/build_release\.py --out")
+    assert again < len(steps) - 1 and steps[again]["env"] == {"TESTED": "${{ needs.tested.outputs.sums }}"}
+    assert re.search(r'if \[ -z "\$TESTED" \] \|\| \[ "\$built" != "\$TESTED" \]; then\n.*\n\s*exit 1\n', runs[again]), runs[again]
+    sums = "sha256sum dist/SHA256SUMS | cut -d ' ' -f 1"
+    assert f'built="$({sums})"' in runs[again]
+
+    # The job that tests: the tag and the commit are looked at before anything is built, and a skipped test stops it.
+    steps = tested["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    tag, on_main, tests, built_at = (at(runs, r"agentic\.py --version"), at(runs, r"git merge-base --is-ancestor"),
+                                     at(runs, r"pytest tests/test_release_by_name\.py"), at(runs, r"scripts/build_release\.py --out"))
+    assert tag < built_at and on_main < built_at and tests < built_at
+    assert "set_version.py --check" in runs[tag] and steps[tag]["env"] == {"TAG": "${{ github.ref_name }}"}, "the tag against the kit's one version"
+    assert re.search(r'if ! git merge-base --is-ancestor "\$GITHUB_SHA" refs/remotes/origin/main; then\n.*\n\s*exit 1\n', runs[on_main]), runs[on_main]
+    assert "skipped" in runs[tests], "a test of the release that was skipped stops the job"
+    assert "| tee" in runs[tests] and steps[tests].get("shell") == "bash", "named, the shell fails the step when the tests before the pipe fail"
+    assert tested["outputs"] == {"sums": "${{ steps.build.outputs.sums }}"} and steps[built_at].get("id") == "build"
+    assert f'echo "sums=$({sums})" >> "$GITHUB_OUTPUT"' in runs[built_at], "the same checksum, taken the same way in both jobs"
+
+
+def as_github_runs_it(step: dict, cwd: Path, env: dict, values: dict):
+    """One step's script, run here as GitHub runs it: with bash, stopping at the first command that fails, and through a
+    pipe as well where the step names its shell. What the step takes from GitHub comes through its environment."""
+    script = cwd.parent / "step.sh"
+    script.write_text(step["run"], encoding="utf-8", newline="\n")
+    given = {name: values[str(value)] for name, value in (step.get("env") or {}).items()}
+    how = ["--noprofile", "--norc", "-eo", "pipefail"] if step.get("shell") == "bash" else ["-e"]
+    return run([walk.bash_program(), *how, script], cwd, {**env, **given})
+
+
+@pytest.mark.skipif(os.name == "nt" or shutil.which("git") is None or shutil.which("sha256sum") is None or walk.bash_program() is None,
+                    reason="the steps of the release workflow are written for a Linux runner: bash, git and sha256sum")
+def test_AC_007_run_here_the_steps_stop_where_they_should_and_else_call_for_one_draft_with_every_file(tmp_path):
+    printed = subprocess.run([sys.executable, "-c", "print('a line')"], capture_output=True).stdout
+    if printed != b"a line\n":   # a step compares what `agentic.py --version` prints, and bash keeps a carriage return
+        pytest.skip("this Python ends a printed line with CR LF; the steps are written for a Linux runner, where it ends with LF")
+    workflow = load(RELEASE)
+    tested = {step.get("name"): step for step in workflow["jobs"]["tested"]["steps"]}
+    draft = {step.get("name"): step for step in workflow["jobs"]["draft"]["steps"]}
+    version = kit_version()
+
+    # A clone as the runner has it: the kit's files, committed, and that commit on main.
+    kit = copy_of_the_kit(tmp_path)
+    git = ["git", "-c", "user.name=a test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
+    for words in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "the kit"], ["update-ref", "refs/remotes/origin/main", "HEAD"]):
+        done = run([*git, *words], kit)
+        assert done.returncode == 0, said(done)
+    commit = run(["git", "rev-parse", "HEAD"], kit).stdout.strip()
+
+    # `python` is this Python, except that a run of pytest says and ends as the test tells it to; `gh` writes down what it was called with.
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    (programs / "python").write_text(f'''#!/bin/sh
+if [ "$1" = "-m" ] && [ "$2" = "pytest" ]; then echo "$PYTEST_SAYS"; exit "$PYTEST_ENDS"; fi
+exec "{sys.executable}" "$@"
+''', encoding="utf-8", newline="\n")
+    (programs / "gh").write_text('''#!/bin/sh
+for word in "$@"; do printf '%s\\n' "$word" >> "$CALLED_WITH"; done
+''', encoding="utf-8", newline="\n")
+    for program in programs.iterdir():
+        program.chmod(0o755)
+    called, handed_on = tmp_path / "gh-was-called-with.txt", tmp_path / "github-output.txt"
+    env = {**os.environ, "PATH": f"{programs}{os.pathsep}{os.environ['PATH']}", "GITHUB_SHA": commit, "GITHUB_OUTPUT": str(handed_on),
+           "CALLED_WITH": str(called), "PYTEST_SAYS": "15 passed in 30.00s", "PYTEST_ENDS": "0"}
+    values = {"${{ github.ref_name }}": f"v{version}", "${{ github.repository }}": "imatiqul/agentic-spec-kit", "${{ github.token }}": "no token at all"}
+
+    # The job that tests. The tag against the kit's version:
+    step = tested["The tag is the kit's one version"]
+    assert as_github_runs_it(step, kit, env, values).returncode == 0
+    for other in ("v9.9.9", version, f"v{version}-rc1", f"release-{version}"):
+        done = as_github_runs_it(step, kit, env, {**values, "${{ github.ref_name }}": other})
+        assert done.returncode == 1 and "::error::" in done.stdout, (other, said(done))
+    # The commit against main: a commit that main does not have stops it.
+    step = tested["The tagged commit is on main"]
+    assert as_github_runs_it(step, kit, env, values).returncode == 0
+    (kit / "not-on-main.txt").write_text("a commit that main does not have\n", encoding="utf-8")
+    for words in (["add", "-A"], ["commit", "-q", "-m", "ahead of main"]):
+        assert run([*git, *words], kit).returncode == 0
+    ahead = run(["git", "rev-parse", "HEAD"], kit).stdout.strip()
+    done = as_github_runs_it(step, kit, {**env, "GITHUB_SHA": ahead}, values)
+    assert done.returncode == 1 and "::error::" in done.stdout, said(done)
+    assert run(["git", "reset", "-q", "--hard", commit], kit).returncode == 0
+    # The tests: they pass and none is skipped, or the step fails, through the pipe too.
+    step = tested["The tests of the release, none of them skipped"]
+    assert as_github_runs_it(step, kit, env, values).returncode == 0
+    done = as_github_runs_it(step, kit, {**env, "PYTEST_SAYS": "12 passed, 3 skipped in 4.00s"}, values)
+    assert done.returncode == 1 and "::error::" in done.stdout, said(done)
+    done = as_github_runs_it(step, kit, {**env, "PYTEST_SAYS": "1 failed, 14 passed in 30.00s", "PYTEST_ENDS": "1"}, values)
+    assert done.returncode != 0, "a failed test fails the step although `tee` after it ends well"
+    # The build, and the checksum of the list of files handed on.
+    done = as_github_runs_it(tested["Build the release, and hand on the checksum of its list of files"], kit, env, values)
+    assert done.returncode == 0, said(done)
+    sums = sha256(kit / "dist" / "SHA256SUMS")
+    assert handed_on.read_text(encoding="utf-8") == f"sums={sums}\n"
+    assert sorted(path.name for path in (kit / "dist").iterdir()) == release_files(version)
+
+    # The job that writes, in a checkout of its own: the same files, or it stops before `gh` is called.
+    shutil.rmtree(kit / "dist")
+    step = draft["Build the release again, and stop unless it is the one that was tested"]
+    for other in ("", "0" * 64):
+        done = as_github_runs_it(step, kit, env, {**values, "${{ needs.tested.outputs.sums }}": other})
+        assert done.returncode == 1 and "::error::" in done.stdout, (other, said(done))
+        shutil.rmtree(kit / "dist")
+    assert as_github_runs_it(step, kit, env, {**values, "${{ needs.tested.outputs.sums }}": sums}).returncode == 0
+    assert not called.exists(), "nothing has called gh so far"
+    done = as_github_runs_it(draft["Create the draft release, for a person to publish"], kit, env, values)
+    assert done.returncode == 0, said(done)
+    words = called.read_text(encoding="utf-8").splitlines()
+    assert words[:7] == ["release", "create", f"v{version}", "--draft", "--verify-tag", "--title", f"agentic-spec-kit {version}"], words[:7]
+    assert words[7] == "--notes" and f"https://github.com/imatiqul/agentic-spec-kit/blob/v{version}/docs/install.md#install-by-name" in words[8]
+    assert words[9:] == [f"dist/{name}" for name in release_files(version)], "one call, with every file of the release and nothing else"
+
+
+# ── REL-13, REL-14: the documents ───────────────────────────────────────────────────
+
+def test_AC_008_the_documents_say_how_to_install_and_update_by_name_and_what_has_not_run():
+    guide = read("docs/install.md")
+    section = re.search(r"^### Install by name\n(.*?)(?=^#{2,3} )", guide, re.S | re.M)
+    assert section, "docs/install.md has no section on installing by name"
+    by_name = section.group(1)
+    for words in ("extension catalog add", "preset catalog add", "workflow catalog add", "workflow step catalog add", "bundle catalog add"):
+        assert f"specify {words} {REPOSITORY}/releases/latest/download/" in by_name, words
+    for words in ("specify bundle install agentic-lite", "specify extension add agentic-mcp", f"({REPOSITORY}/releases)",
+                  "only that catalog", "docs/upgrade.md"):
+        assert words in by_name, words
+
+    upgrade = read("docs/upgrade.md")
+    for words in ("specify bundle update", "an hour", *CACHES):
+        assert words in upgrade, words
+
+    limits = " ".join(read("docs/limits.md").split())
+    for words in ("no release is published", "The release job has not run", "Every part carries the kit's one version"):
+        assert words in limits, words
+    for gone in ("No bundle installs by its name", "Each part has a version of its own"):
+        assert gone not in limits, gone
+
+    for name, folder in BUNDLES.items():
+        readme = read(f"bundles/{folder}/README.md")
+        assert "does not work yet" not in readme and f"specify bundle install {name}" in readme, folder
+        description = load(ROOT / "bundles" / folder / "bundle.yml")["bundle"]["description"]
+        assert "install.sh" not in description and "script" not in description.lower(), f"{folder}: {description}"
+        assert folder in description.lower() and "extensions" in description and "workflows" in description, f"{folder}: {description}"
+
+    assert "docs/design/release-by-name.md" in read("README.md")
+
+
+def test_AC_009_the_guide_leads_with_the_install_script_and_installing_by_name_follows():
+    guide = read("docs/install.md")
+    script, no_clone, by_name = (guide.index(heading) for heading in ("\n## 1. Install into a Spec Kit project\n", "\n### Install without a clone\n",
+                                                                     "\n### Install by name\n"))
+    assert script < no_clone < by_name < guide.index("\n## 2. Configure\n")

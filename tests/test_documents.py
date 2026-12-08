@@ -20,7 +20,7 @@ core.load_plugins(ROOT / "extensions" / "agentic" / "scripts")  # the other exte
 PARSER = build_parser()
 VIEWS = set(reports.views()) | {"all", "list"}
 SKILLS_AND_COMMANDS = sorted(ROOT.glob("extensions/*/commands/*.md")) + sorted(ROOT.glob(".claude/skills/*/SKILL.md"))
-GUIDES = [ROOT / "README.md", ROOT / "docs" / "install.md", ROOT / "docs" / "admin-setup.md", *sorted(ROOT.glob("docs/guide/*.md")),
+GUIDES = [ROOT / "README.md", ROOT / "docs" / "install.md", ROOT / "docs" / "upgrade.md", ROOT / "docs" / "admin-setup.md", *sorted(ROOT.glob("docs/guide/*.md")),
           *sorted(ROOT.glob("docs/adapters/*.md")), *sorted(ROOT.glob("extensions/*/README.md"))]
 
 CALL = re.compile(r"(?:python3?\s+)?(?:[\w./-]*/)?agentic\.py[ \t]+([^`\n]*)")

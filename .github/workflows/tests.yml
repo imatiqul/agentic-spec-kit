@@ -5,7 +5,11 @@
 # The Windows job joined on 2026-11-26. Until then it was a workflow of its own, kept off the default
 # branch until it had passed once: it failed on its first run and passed on its second, both that day
 # (docs/design/windows-job.md, docs/design/windows-first-run.md). It installs Spec Kit, so the install
-# is walked there through install.ps1 and install.sh; the Linux jobs do not, and skip that walk.
+# is walked there through install.ps1 and install.sh.
+# Since 2026-12-07 the Linux job on Python 3.13 installs Spec Kit too, at the newest release the kit was tested with,
+# and walks the install through install.sh; the Linux job on Python 3.10 installs none and skips that walk. The Windows
+# job keeps the oldest release the kit supports (docs/design/upstream-releases.md, UPR-4). The two releases are those of
+# extensions/agentic/scripts/agentic_kit/upstream.py; a test fails when they differ.
 name: tests
 on:
   pull_request:
@@ -31,6 +35,7 @@ jobs:
             pytest: "9.2.0"
           - python: "3.13"
             pytest: "9.1.1"
+            speckit: "1.4.8"   # the newest release the kit was tested with
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
@@ -41,16 +46,24 @@ jobs:
       - name: Install what the tests need
         env:
           PYTEST_VERSION: ${{ matrix.pytest }}   # passed through the environment, never pasted into the command
-        run: python -m pip install "pyyaml==6.0.3" "pytest==$PYTEST_VERSION"
+          SPECKIT_VERSION: ${{ matrix.speckit }}   # empty where the job runs without Spec Kit
+        run: python -m pip install "pyyaml==6.0.3" "pytest==$PYTEST_VERSION" ${SPECKIT_VERSION:+"specify-cli==$SPECKIT_VERSION"}
+      - name: What is installed
+        run: |
+          python --version
+          git --version
+          if command -v specify > /dev/null; then specify --version; else echo "Spec Kit is not installed in this job"; fi
       - name: Unit tests
-        run: python -m pytest tests -q
+        run: python -m pytest tests -q -rs
       - name: Self-test (every check passes on the sample and fails on its broken variant)
         run: python extensions/agentic/scripts/agentic.py selftest
       - name: Golden tasks (both modes, seeded defects, planted instructions)
         run: python extensions/agentic/scripts/agentic.py golden run --fixture fixtures/multi-app
   windows:
     runs-on: windows-2025
-    timeout-minutes: 45
+    # 45 until 2026-12-07. That day the job took 35 minutes on pull request 16 and 20 on the push that merged it, and
+    # the tests of the second install and of the install from an archive were added (docs/design/releases.md).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
@@ -58,7 +71,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
         with:
           python-version: "3.12"
-      - name: Install what the tests need, and Spec Kit at the pinned release
+      - name: Install what the tests need, and Spec Kit at the oldest release the kit supports
         run: python -m pip install "pyyaml==6.0.3" "pytest==9.2.0" "specify-cli==1.4.3"
       - name: What is installed
         run: |

@@ -14,7 +14,7 @@ from agentic_kit import core
 
 from . import common, conversation, dedupe, intake, lineage, lint, living, outcomes, sample
 
-__version__ = "0.5.0"
+__version__ = "0.7.0"
 
 PRODUCT_CHECKS = ["CK-INTAKE-RECORD", "CK-INTAKE-DRIFT", "CK-REQ-QUALITY", "CK-SPEC-SIZE", "CK-GLOSSARY", "CK-DUPLICATE", "CK-DELTA-VALID",
                   "CK-CAPABILITY-COVERAGE", "CK-LIVING-SPEC", "CK-DELTA-MERGED", "CK-SPEC-COLLISION", "CK-ARCHIVE", "CK-OUTCOME",

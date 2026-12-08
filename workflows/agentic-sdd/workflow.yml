@@ -2,7 +2,7 @@ schema_version: "1.0"
 workflow:
   id: "agentic-sdd"
   name: "Agentic SDD with human gates"
-  version: "0.1.0"
+  version: "0.7.0"
   author: "Atiqul Islam"
   description: "specify → clarify → plan → tasks → implement → converge, pausing at gates G1–G7 until a human approves through the enforcement channel"
 

@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: "agentic"
   name: "Agentic Spec Kit — Govern"
-  version: "0.1.0"
+  version: "0.7.0"
   description: "Human approval gates bound to identity and evidence, waivers, traceability and an audit log, enforced by deterministic checks."
   author: "Atiqul Islam"
   repository: "https://github.com/imatiqul/agentic-spec-kit"

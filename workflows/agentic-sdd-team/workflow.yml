@@ -2,7 +2,7 @@ schema_version: "1.0"
 workflow:
   id: "agentic-sdd-team"
   name: "Agentic SDD with an agent team"
-  version: "0.3.0"
+  version: "0.7.0"
   author: "Atiqul Islam"
   description: "The Orchestrator dispatches each stage's agents, then the run pauses at gates G1-G7 until people approve through the enforcement channel"
 
