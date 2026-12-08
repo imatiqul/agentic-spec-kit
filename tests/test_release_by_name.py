@@ -11,6 +11,11 @@ is made by `openssl` for the run and trusted by that run alone; no key is kept i
 points where nothing listens, so no address but the stand-in's can be reached. The three are skipped where `specify` or
 `openssl` is missing. What the stand-in cannot stand for: for an address on github.com, Spec Kit asks GitHub's API for
 the file first, and downloads from the address itself only when that fails. Here it is the second way that runs.
+
+On Windows, Spec Kit writes a workflow that it installs from a catalog for the first time with Windows line ends (REL-15).
+There an installed workflow is held to the kit's bytes or to the same lines with CR LF ends, and to nothing else; AC-011
+holds that comparison, and what a test says of a file that is not the kit's.
+
 Run: python -m pytest tests/test_release_by_name.py -q
 """
 import hashlib
@@ -521,20 +526,42 @@ def a_project_with_the_catalogs(tmp: Path, host: Host, env: dict) -> Path:
     return tmp / "shop"
 
 
-def not_as_the_kit_has_it(project: Path, profile: str, kit: Path = ROOT) -> list[str]:
-    """Where what is installed in `project` differs from the parts of `profile` in `kit`: a file missing, added or changed."""
+def is_the_kits_workflow(installed: bytes, kits: bytes, on_windows: bool = os.name == "nt") -> bool:
+    """Whether a workflow's file that Spec Kit installed from a catalog is the kit's (REL-15).
+
+    The kit's bytes, on every system. On Windows also the same bytes with each line end written as CR LF: where the project
+    has no file of that workflow yet, Spec Kit writes it through a file it does not open as binary, and Windows then writes
+    it as text. A workflow from a folder, an extension, a preset and the step's two files are written as bytes on every system."""
+    return installed == kits or (on_windows and installed == kits.replace(b"\n", b"\r\n"))
+
+
+def how_it_differs(installed: bytes, kits: bytes) -> str:
+    """What to say of a file that is not the kit's, where nobody can open it: a run on GitHub leaves its log and no file."""
+    lines, the_kits = installed.replace(b"\r\n", b"\n").split(b"\n"), kits.split(b"\n")
+    first = next((at for at, (one, other) in enumerate(zip(lines, the_kits), 1) if one != other), min(len(lines), len(the_kits)) + 1)
+    cr_lf, ends = installed.count(b"\r\n"), installed.count(b"\n")   # counted here: Python 3.10 takes no backslash inside the braces of an f-string
+    return (f"{len(installed)} bytes, the kit's has {len(kits)}; {cr_lf} of its {ends} line ends are CR LF; "
+            + ("the lines are the kit's" if lines == the_kits else f"line {first} is the first that is not the kit's"))
+
+
+def not_as_the_kit_has_it(project: Path, profile: str, kit: Path = ROOT, on_windows: bool = os.name == "nt") -> dict[str, str]:
+    """Where what is installed in `project` differs from the parts of `profile` in `kit`, and how: a file missing, added or changed.
+    Every file is held to the kit's bytes; a workflow's file is held as `is_the_kits_workflow` holds it."""
     pairs = [*((f".specify/extensions/{name}", f"extensions/{name}") for name in before.EXTENSIONS[profile]),
              (f".specify/presets/agentic-{profile}", f"presets/agentic-{profile}"),
-             *((f".specify/workflows/{name}", f"workflows/{name}") for name in before.WORKFLOWS)]
-    differ = []
+             *((f".specify/workflows/{name}", f"workflows/{name}") for name in before.WORKFLOWS),
+             *((f".specify/workflows/steps/{STEP}/{file}", f"steps/{STEP}/{file}") for file in ("step.yml", "__init__.py"))]
+    differ = {}
     for installed, part in pairs:
-        there, here = files_of(project / installed), files_of(kit / part)
-        differ += [f"{installed}/{rel}" for rel in sorted(set(there) ^ set(here))]
-        differ += [f"{installed}/{rel}" for rel in sorted(set(there) & set(here)) if there[rel].read_bytes() != here[rel].read_bytes()]
-    for file in ("step.yml", "__init__.py"):
-        installed = project / ".specify" / "workflows" / "steps" / STEP / file
-        if not installed.is_file() or installed.read_bytes() != (kit / "steps" / STEP / file).read_bytes():
-            differ.append(f".specify/workflows/steps/{STEP}/{file}")
+        there, here = ({"": path} if path.is_file() else files_of(path) for path in (project / installed, kit / part))   # one of the step's two files, or a part's folder
+        for rel in sorted(set(there) | set(here)):
+            name = f"{installed}/{rel}".rstrip("/")
+            if rel not in there or rel not in here:
+                differ[name] = "not installed" if rel in here else "no file of the kit's"
+                continue
+            is_installed, kits = there[rel].read_bytes(), here[rel].read_bytes()
+            if not (is_the_kits_workflow(is_installed, kits, on_windows) if part.startswith("workflows/") else is_installed == kits):
+                differ[name] = how_it_differs(is_installed, kits)
     return differ
 
 
@@ -665,6 +692,84 @@ def test_AC_010_a_file_that_is_not_what_its_catalog_says_is_refused_whatever_its
         assert done.returncode == 0 and not not_as_the_kit_has_it(project, "lite"), said(done)   # as built, the same project takes it
     finally:
         host.stop()
+
+
+# ── REL-15: what Spec Kit writes on Windows ─────────────────────────────────────────
+
+def test_AC_011_an_installed_workflow_is_the_kits_bytes_or_on_windows_the_same_lines_with_cr_lf(tmp_path):
+    for name in WORKFLOWS:
+        kits = (ROOT / "workflows" / name / "workflow.yml").read_bytes()
+        assert b"\r" not in kits and kits.count(b"\n") > 10, f"{name}: the kit has it with LF line ends"
+        as_windows_writes_text = kits.replace(b"\n", b"\r\n")
+        for on_windows in (False, True):
+            assert is_the_kits_workflow(kits, kits, on_windows), "the same bytes, on any system"
+            assert is_the_kits_workflow(as_windows_writes_text, kits, on_windows) is on_windows, "CR LF line ends: on Windows, and nowhere else"
+            assert b"workflow" in kits
+            for what, other in (("one line end alone is CR LF", kits.replace(b"\n", b"\r\n", 1)),
+                                ("one line end alone is LF", as_windows_writes_text.replace(b"\r\n", b"\n", 1)),
+                                ("a line is added", kits + b"# one line more\n"),
+                                ("a line is added, with CR LF", as_windows_writes_text + b"# one line more\r\n"),
+                                ("the last line end is missing", kits[:-1]),
+                                ("the last line end is missing, with CR LF", as_windows_writes_text[:-2]),
+                                ("a line ends in CR CR LF", as_windows_writes_text.replace(b"\r\n", b"\r\r\n", 1)),
+                                ("every line ends in CR CR LF", as_windows_writes_text.replace(b"\n", b"\r\n")),
+                                ("every line ends in CR alone", kits.replace(b"\n", b"\r")),
+                                ("a letter is changed", kits.replace(b"workflow", b"workfl0w", 1)),
+                                ("a letter is changed, with CR LF", as_windows_writes_text.replace(b"workflow", b"workfl0w", 1)),
+                                ("the file is empty", b"")):
+                assert other not in (kits, as_windows_writes_text) and not is_the_kits_workflow(other, kits, on_windows), f"{name}: {what}"
+    assert is_the_kits_workflow.__defaults__ == not_as_the_kit_has_it.__defaults__[-1:] == (os.name == "nt",), "by default, the system the test runs on"
+
+    # What a test says of a file that is not the kit's: both sizes, its line ends, and the first line that is not the kit's.
+    kits = b"one\ntwo\nthree\n"
+    assert how_it_differs(b"one\r\ntwo\r\nthree\r\n", kits) == "17 bytes, the kit's has 14; 3 of its 3 line ends are CR LF; the lines are the kit's"
+    assert how_it_differs(b"one\r\ntwo\nthree\n", kits) == "15 bytes, the kit's has 14; 1 of its 3 line ends are CR LF; the lines are the kit's"
+    assert how_it_differs(b"one\ntwo\nthr3e\n", kits) == "14 bytes, the kit's has 14; 0 of its 3 line ends are CR LF; line 3 is the first that is not the kit's"
+    assert how_it_differs(b"one\r\ntw0\r\nthr3e\r\n", kits) == "17 bytes, the kit's has 14; 3 of its 3 line ends are CR LF; line 2 is the first that is not the kit's"
+    assert how_it_differs(b"one\ntwo\nthree\nfour\n", kits) == "19 bytes, the kit's has 14; 0 of its 4 line ends are CR LF; line 4 is the first that is not the kit's"
+    assert how_it_differs(b"one\ntwo\nthree", kits) == "13 bytes, the kit's has 14; 0 of its 2 line ends are CR LF; line 4 is the first that is not the kit's"
+    assert how_it_differs(b"one\r\r\ntwo\nthree\n", kits) == "16 bytes, the kit's has 14; 1 of its 3 line ends are CR LF; line 1 is the first that is not the kit's"
+    assert how_it_differs(b"", kits) == "0 bytes, the kit's has 14; 0 of its 0 line ends are CR LF; line 1 is the first that is not the kit's"
+
+    # Only a workflow is held this way. A folder laid out as a project with the Lite parts in it, each file the kit's bytes:
+    project, compiled = tmp_path / "project", shutil.ignore_patterns("__pycache__", "*.pyc")
+    for name in before.EXTENSIONS["lite"]:
+        shutil.copytree(ROOT / "extensions" / name, project / ".specify" / "extensions" / name, ignore=compiled)
+    shutil.copytree(ROOT / "presets" / "agentic-lite", project / ".specify" / "presets" / "agentic-lite", ignore=compiled)
+    shutil.copytree(ROOT / "steps" / STEP, project / ".specify" / "workflows" / "steps" / STEP, ignore=compiled)
+    for name in WORKFLOWS:
+        shutil.copytree(ROOT / "workflows" / name, project / ".specify" / "workflows" / name, ignore=compiled)
+    assert not_as_the_kit_has_it(project, "lite", on_windows=False) == {} == not_as_the_kit_has_it(project, "lite", on_windows=True)
+
+    def with_cr_lf(rel: str) -> str:
+        kits = (project / rel).read_bytes()
+        (project / rel).write_bytes(kits.replace(b"\n", b"\r\n"))
+        ends = kits.count(b"\n")
+        assert ends > 2 and b"\r" not in kits, rel
+        return f"{len(kits) + ends} bytes, the kit's has {len(kits)}; {ends} of its {ends} line ends are CR LF; the lines are the kit's"
+
+    workflow = ".specify/workflows/agentic-sdd-team/workflow.yml"
+    said_of_it = with_cr_lf(workflow)
+    assert not_as_the_kit_has_it(project, "lite", on_windows=True) == {}
+    assert not_as_the_kit_has_it(project, "lite", on_windows=False) == {workflow: said_of_it}
+    changed = {}
+    for rel in (".specify/extensions/agentic/extension.yml", ".specify/extensions/agentic-team/scripts/agentic_kit_team/__init__.py",
+                ".specify/presets/agentic-lite/preset.yml", f".specify/workflows/steps/{STEP}/step.yml", f".specify/workflows/steps/{STEP}/__init__.py"):
+        changed[rel] = with_cr_lf(rel)
+        assert not_as_the_kit_has_it(project, "lite", on_windows=True) == changed, f"{rel}: no file but a workflow's may have other line ends"
+    assert not_as_the_kit_has_it(project, "lite", on_windows=False) == {**changed, workflow: said_of_it}
+
+    # A file that is missing, and one that the kit does not have, are named with which of the two they are.
+    (project / ".specify/extensions/agentic-team/extension.yml").unlink()
+    (project / ".specify/workflows/agentic-sdd/left-behind.tmp").write_bytes(b"no file of the kit's\n")
+    (project / f".specify/workflows/steps/{STEP}/step.yml").unlink()
+    found = not_as_the_kit_has_it(project, "lite", on_windows=True)
+    assert found == {**{rel: said for rel, said in changed.items() if not rel.endswith("/step.yml")}, ".specify/extensions/agentic-team/extension.yml": "not installed",
+                     ".specify/workflows/agentic-sdd/left-behind.tmp": "no file of the kit's", f".specify/workflows/steps/{STEP}/step.yml": "not installed"}
+
+    for rel in ("docs/limits.md", "docs/install.md", *(f"bundles/{folder}/README.md" for folder in BUNDLES.values())):
+        text = " ".join(read(rel).split())
+        assert "with Windows line ends" in text and "workflow" in text, f"{rel} does not say what Spec Kit writes on Windows"
 
 
 # ── REL-12: the release workflow ────────────────────────────────────────────────────

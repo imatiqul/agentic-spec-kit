@@ -7,7 +7,7 @@ This bundle is the Regulated profile of agentic-spec-kit with the HIPAA pack, tw
 - the step `agentic-gate`
 - the workflows `agentic-sdd`, `agentic-sdd-team` and `agentic-sdd-sequential`
 
-It is what the kit's install script installs for the profile, file for file. Every part is pinned at the kit's one version.
+It is what the kit's install script installs for the profile, file for file, with one difference that is Spec Kit's: on Windows it writes a workflow that it gets from a catalog for the first time with Windows line ends, so there the three workflow files have the kit's lines and not the line ends the script leaves. Every part is pinned at the kit's one version.
 
 **By name, from a published release of the kit.** Add the kit's five catalogs to the project once, with the lines of [the install guide](https://github.com/imatiqul/agentic-spec-kit/blob/main/docs/install.md), "Install by name". Then:
 
