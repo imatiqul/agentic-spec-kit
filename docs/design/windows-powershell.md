@@ -7,6 +7,7 @@
   1. On 2026-12-07 the owner asked for the kit to be re-evaluated and retested, and for what that finds to be completed. This is one more thing it found, on 2026-12-12, while reading what Spec Kit 1.5.0 changed.
   2. A Windows machine has Windows PowerShell 5.1 (`powershell`) from the start. It has PowerShell 7 (`pwsh`) once someone installs it.
 - **Unverified:** nothing here has run on Windows, and PowerShell cannot be installed where this was written. Whether `install.ps1` runs under Windows PowerShell 5.1 is not known. The first run of the pipeline's Windows job with this change says.
+- **Since then:** the owner pushed the change on 2026-12-12 and opened pull request 18. Its run, 49032953106 on `a7d2782`, between 22:13 and 22:51 UTC, passed in every job. On Windows, with Python 3.12 and Spec Kit 1.4.3, 950 passed and 20 were skipped. `main` passed 941 in its own run the same hour (49031770411 on `5ec4efe`), with the same 20 skipped. The nine more are the two new tests and the seven that now run `install.ps1` under Windows PowerShell 5.1 as well; the log lists no test that passed, so that is read from the counts. AC-003 is met: the script ran under both PowerShells and passed, with the Lite profile, on GitHub's Windows Server 2025 runner. The log prints neither PowerShell's version.
 
 ## Why
 
