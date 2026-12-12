@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: "agentic-team"
   name: "Agentic Spec Kit — Team"
-  version: "0.3.0"
+  version: "0.7.0"
   description: "A team of agents defined once and rendered per runtime, with work items, path locks, a rework limit, run budgets and golden tasks. Gates stay with people."
   author: "Atiqul Islam"
   repository: "https://github.com/imatiqul/agentic-spec-kit"
@@ -13,7 +13,7 @@ requires:
   speckit_version: ">=1.4.3"
   extensions:
     - id: "agentic"
-      version: ">=0.1.0"
+      version: ">=0.7.0"
 
 provides:
   commands:

@@ -1,5 +1,6 @@
 # Install agentic-spec-kit into an initialised Spec Kit project.
 # Usage: scripts\install.ps1 -Project <dir> -Profile <lite|standard|regulated> [-Pack hipaa]
+# Run it again, with the same profile, to take a newer kit: docs\upgrade.md.
 param(
   [Parameter(Mandatory = $true)][string]$Project,
   [Parameter(Mandatory = $true)][ValidateSet("lite", "standard", "regulated")][string]$Profile,
@@ -19,7 +20,11 @@ if ($Profile -ne "lite") {
     Invoke-Specify extension add --dev "$kit\extensions\agentic-connect" --force
 }
 Invoke-Specify extension add --dev "$kit\extensions\agentic-team" --force
-Invoke-Specify preset add --dev "$kit\presets\agentic-$Profile"
+if (Test-Path ".specify\presets\agentic-$Profile") {  # installed before: Spec Kit refuses to add a preset twice, and updates it in place (REL-1)
+    Invoke-Specify preset update "agentic-$Profile" --dev "$kit\presets\agentic-$Profile"
+} else {
+    Invoke-Specify preset add --dev "$kit\presets\agentic-$Profile"
+}
 Invoke-Specify workflow step add agentic-gate --dev "$kit\steps\agentic-gate" --force
 foreach ($wf in "agentic-sdd", "agentic-sdd-team", "agentic-sdd-sequential") { Invoke-Specify workflow add --dev "$kit\workflows\$wf" }
 # Python compiles the kit's code where it runs. Those files are per machine and do not belong in the repository (LIV-9).

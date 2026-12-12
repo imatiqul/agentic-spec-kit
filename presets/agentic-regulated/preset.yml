@@ -3,7 +3,7 @@ schema_version: "1.0"
 preset:
   id: "agentic-regulated"
   name: "Agentic Spec Kit — Regulated profile"
-  version: "0.1.0"
+  version: "0.7.0"
   description: "Regulated profile: Standard plus domain-pack sections, independent verification and the auditor pack."
   author: "Atiqul Islam"
   repository: "https://github.com/imatiqul/agentic-spec-kit"

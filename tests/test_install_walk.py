@@ -2,8 +2,8 @@
 
 `specify init`, the kit's install script, `init`, `team init`, one person in roles.yml, `doctor`, `check`, `selftest`,
 and one spec taken to an open gate: sections "Before you start" and 1 to 3 of docs/install.md. On Windows the install
-script is install.ps1, run through PowerShell; elsewhere it is install.sh, run through bash; where the other shell is
-there too, that script is tried as well.
+script is install.ps1, run through PowerShell, and install.sh is tried as well where bash is there. Elsewhere it is
+install.sh alone, run through bash: install.ps1 is written for Windows.
 
 Skipped where `specify` is not installed. No network is reached: `gh` is given no sign-in, so the one check that
 asks GitHub something says it could not run. Run: python -m pytest tests/test_install_walk.py -q
@@ -50,8 +50,12 @@ def bash_program():
 
 
 def installers():
-    """The install scripts this system can run, its own first: (name, the command up to the project's path, what follows it)."""
-    powershell = shutil.which("pwsh") or shutil.which("powershell")
+    """The install scripts this system can run, its own first: (name, the command up to the project's path, what follows it).
+
+    install.ps1 is run on Windows only. It writes its paths with backslashes, and PowerShell on Linux or macOS hands a
+    path to Spec Kit as it is written. GitHub's Linux and macOS runners have PowerShell, so without this the walk
+    would have tried the script there the day the Linux job got Spec Kit (2026-12-07; it was never run there)."""
+    powershell = (shutil.which("pwsh") or shutil.which("powershell")) if os.name == "nt" else None
     bash = bash_program()
     found = []
     if powershell:

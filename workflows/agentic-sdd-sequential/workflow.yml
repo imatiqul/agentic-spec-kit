@@ -2,7 +2,7 @@ schema_version: "1.0"
 workflow:
   id: "agentic-sdd-sequential"
   name: "Agentic SDD, one agent playing each role in turn"
-  version: "0.3.0"
+  version: "0.7.0"
   author: "Atiqul Islam"
   description: "The same stages and gates as the team workflow, for any coding agent: one role per step, each step a new session, at most two rework rounds"
 

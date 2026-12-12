@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 
-from . import adapters
+from . import adapters, upstream
 from .core import (DECISIONS, GATES, IMPLEMENTATION_HOOKS, KIT_DIR, PROFILE_GATES, PROFILES, REGISTRY, TIERS, Context, KitError, Outside,
                    Result, check, evidence_hash, front_matter, match_any, parse_approval_lines)
 
@@ -189,18 +189,28 @@ def ck_roles(ctx: Context, res: Result) -> None:
 
 # ── CK-UPSTREAM-PIN ─────────────────────────────────────────────────────────────
 
-@check("CK-UPSTREAM-PIN", ("ADP-1",), "the installed Spec Kit version matches the pin in kit.yml")
+@check("CK-UPSTREAM-PIN", ("ADP-1",), "the installed Spec Kit version matches the pin in kit.yml, and the pin is a release the kit supports")
 def ck_upstream_pin(ctx: Context, res: Result) -> None:
-    pin = str((ctx.kit().get("upstream") or {}).get("speckit", "")).lstrip("v")
+    pin = upstream.plain((ctx.kit().get("upstream") or {}).get("speckit", ""))
     if not pin:
         res.fail("upstream.speckit is not set", f"{KIT_DIR}/kit.yml")
         return
-    marker = ".specify/init-options.json"
+    marker = upstream.MARKER
     if not ctx.src.exists(marker):
         raise KitError(f"{marker} is missing, so the installed Spec Kit version is unknown")
-    installed = str(json.loads(ctx.src.read(marker)).get("speckit_version", "")).lstrip("v")
+    installed = upstream.plain(json.loads(ctx.src.read(marker)).get("speckit_version", ""))
     if installed != pin:
         res.fail(f"Spec Kit {installed or 'unknown'} is installed but kit.yml pins {pin}", marker)
+    # Where the pin stands against what this version of the kit was tried on (UPR-2).
+    have = upstream.numbers(pin)
+    if have is None:
+        res.notes.append(f"the pin, {' '.join(pin.split())[:40]}, does not read as a release, so it was compared with nothing")
+    elif have < upstream.numbers(upstream.OLDEST):
+        res.fail(f"kit.yml pins Spec Kit {pin}, and this version of the kit needs {upstream.OLDEST} or later", f"{KIT_DIR}/kit.yml")
+    elif have > upstream.numbers(upstream.NEWEST_TESTED):
+        res.notes.append(f"Spec Kit {pin} is newer than the newest release this version of the kit was tested with, {upstream.NEWEST_TESTED}. "
+                         "Tested means that the kit's own pipeline installs the kit through that release and walks the newcomer's path there. "
+                         f"Nobody has tried this version of the kit on {pin}")
 
 
 # ── CK-ENFORCE-SETUP ────────────────────────────────────────────────────────────

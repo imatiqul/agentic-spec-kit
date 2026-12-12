@@ -21,7 +21,7 @@ from . import checks, notify, pipeline, sample, trackers
 from .checks import CONNECT, SCHEMA
 from .transport import Http, redact
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 CONNECT_CHECKS = ["CK-CONNECT-CONFIG", "CK-NOTIFY-CONTENT", "CK-PIPELINE-SECRETS"]
 
