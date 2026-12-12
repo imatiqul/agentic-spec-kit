@@ -9,7 +9,7 @@
   3. The tag is the owner's to push, and the release is his to publish. Nothing here makes either.
   4. A release is hosted as files attached to a GitHub release. The kit's parts live in folders of one repository, and Spec Kit installs an archive whose manifest is at its root or one folder down, so GitHub's archive of a tag cannot stand for a part.
 - **Unverified:** the release job has not run, and no release exists. Everything below about installing by name was run against a stand-in host on the machine where this was written: a server on `localhost` with a certificate made for the occasion, which has GitHub's paths, redirects as GitHub's release addresses do and serves files as they are served there. GitHub's own host was not tried. For an address on `github.com`, Spec Kit first asks GitHub's API for the release, finds the file by its name and downloads it through the API; when that fails it downloads from the address itself (source 3). The stand-in is not `github.com`, so only the second way ran. Nothing was tried on Windows or macOS.
-- **Since then:** on 2026-12-08 pull request 17 ran these tests on GitHub for the first time. They passed on Linux, with Spec Kit 1.4.8 among others. On Windows the installs by name ran and ended well, and four tests failed on one comparison. "Changed on 2026-12-08", below, has the run, its cause and REL-15.
+- **Since then:** on 2026-12-08 pull request 17 ran these tests on GitHub for the first time. They passed on Linux, with Spec Kit 1.4.8 among others. On Windows the installs by name ran and ended well, and four tests failed on one comparison. "Changed on 2026-12-08", below, has the run, its cause and REL-15. The same day a second run, on `6f417eb`, passed in all three jobs, on Windows too. "Recorded on 2026-12-12", below, has that run and REL-16.
 
 ## Why
 
@@ -101,6 +101,31 @@ This does not change what Spec Kit writes: that is upstream's to change, and tel
 
 One decision here is the owner's to change. The release keeps publishing each workflow as its one file. Spec Kit's code also takes a workflow as an archive (source 3); that was not tried, on any system, and it would change the names of three of the release's files.
 
+## Recorded on 2026-12-12: the second run on GitHub
+
+The owner pushed the three commits of REL-15 on 2026-12-08, and pull request 17 ran again, on `6f417eb`: run 48066656761, between 13:07 and 13:39 UTC (source 7).
+
+| Job | Result |
+|---|---|
+| Linux, Python 3.13, Spec Kit 1.4.8 | 950 passed, 2 skipped |
+| Linux, Python 3.10, no Spec Kit | 934 passed, 18 skipped |
+| Windows, Python 3.12, Spec Kit 1.4.3 | 939 passed, 20 skipped |
+
+On Windows no test failed. Of this document's tests one was skipped there, as it is on every Windows run: the rehearsal of the release workflow's steps. So, with Spec Kit 1.4.3 on GitHub's Windows runner:
+
+- **The line ends are what differed.** The comparison of REL-15 takes a workflow's file with the kit's bytes, or with the same bytes and each line end written as CR LF, and nothing else. The first run showed that the three files were not the kit's bytes, and the second passed. A test that passes says no more than that, so which of the two a workflow's file had after the update of AC-006 is not known.
+- **The four things the first run did not reach ran, and passed:** the newcomer's walk in a project installed by name, the Regulated bundle, the MCP extension by name, and the update that moves a project to a newer release.
+
+On 2026-12-12 the kit's tests also ran, where this was written, with Spec Kit 1.5.0, which upstream published on 2026-12-09: on Linux with Python 3.13, 950 passed and 2 were skipped (source 8). The lines of Spec Kit that write a workflow as text are the same in 1.5.0 and on upstream's main branch on that day. The owner then moved the newest release the kit is tested with to 1.5.0 (`docs/design/upstream-releases.md`, UPR-6), and the job of the release workflow that tests installs that release.
+
+| ID | Requirement |
+|---|---|
+| REL-16 | The documents say what the second run showed, with its date: that the tests that install by name pass on Windows with Spec Kit 1.4.3, the four things of 2026-12-08 among them, and that the run bore out what had been read from Spec Kit's code. They no longer say that those tests did not pass on Windows or have not run there. They keep saying what is still not known: no workflow was run on Windows in a project installed by name, no person has installed by name on a machine of their own, nothing ran against GitHub's own host, the release workflow has not run, and nothing of the release ran on macOS. |
+
+- **AC-012** (verifies REL-16): Then `docs/limits.md` and `docs/install.md` say that the tests that install by name passed on Windows on 2026-12-08, and neither says that they did not pass there or have not run there. Then `docs/limits.md` names the walk, the Regulated bundle, the MCP extension and the update as run on Windows; says that the second run bore out the line ends; and still says that no workflow was run on Windows in a project installed by name, that no person has installed by name on a machine of their own, that nothing of it ran on macOS and that nobody has told upstream.
+
+REL-16 changes no code of the kit and no file of a release: the bundles' READMEs already say what Spec Kit writes on Windows. UPR-6, which came the same day, changes one line of the core extension, so with it the list of a release's files has another checksum.
+
 ## Sources
 
 1. A prototype outside the repository, on Linux, on 2026-12-07 between 11:40 and 12:19 UTC, with Spec Kit 1.4.3 and 1.4.8: the kit's files as the commit before this document has them, and copies with every version set to 0.7.0, 0.7.1 and 0.7.2; an HTTPS server on `localhost` with a self-signed certificate, trusted through `SSL_CERT_FILE`, first serving plain files and then redirecting `/latest/download/<file>` and serving files as `application/octet-stream`; `specify extension catalog add`, `preset catalog add`, `workflow catalog add`, `workflow step catalog add`, `bundle catalog add`, `bundle install`, `extension add`, `bundle update` and each kind's `catalog list`. At 11:51 UTC the install by name ran with every proxy setting pointing at an address where nothing listens. At 11:56 UTC `specify bundle update agentic-lite` ended with 1 within the hour of a newer release, and with 0 once `.specify/extensions/.cache`, `.specify/presets/.cache`, `.specify/workflows/.cache` and `.specify/workflows/steps/.cache` were removed. At 12:19 UTC, with the two scripts as first written for this change and not yet committed, one file of each kind was changed after a release was built: `specify bundle install agentic-lite` ended with 1 each time, with both releases of Spec Kit, and left nothing of the bundle in the project.
@@ -109,3 +134,5 @@ One decision here is the owner's to change. The release keeps publishing each wo
 4. `docs/limits.md` and `docs/design/releases.md` as the commit before this document has them.
 5. GitHub's REST API documentation, "Upload a release asset" (`https://docs.github.com/en/rest/releases/assets`), read on 2026-12-07: it says that GitHub renames an asset whose file name has special or non-alphanumeric characters or a period at either end, and it gives no list of them. Names with a space, a bracket or a tilde are known to come back with a period in its place.
 6. The logs of the three jobs of run 48001643863, read through GitHub's API on 2026-12-08 at 06:34 and at 06:57 UTC.
+7. The logs of the three jobs of run 48066656761, read through GitHub's API on 2026-12-12 at 19:28 UTC.
+8. `https://pypi.org/pypi/specify-cli/json`, and upstream's `CHANGELOG.md` and `src/specify_cli/workflows/_commands.py` on its main branch, read on 2026-12-12 at 19:29 UTC; the kit's tests at `6f417eb` with `specify-cli` 1.5.0 and pytest 9.1.1 on Python 3.13, on Linux, on 2026-12-12 between 19:30 and 19:38 UTC.

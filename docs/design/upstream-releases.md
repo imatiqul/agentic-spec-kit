@@ -10,6 +10,7 @@
   4. A release newer than the newest tested one is let through with a note, not held. Upstream published five releases in the fifteen days after `v1.4.3`. A kit that fails on each of them fails for every newcomer most of the time.
   5. A project's pin is the project's own. `init` writes it once; a person moves it later, in `kit.yml`, on a pull request.
 - **Unverified:** the change to the pipeline has not run on GitHub. Spec Kit 1.4.8 was installed here with `pip` on Linux, on Python 3.12; on Windows the pipeline keeps `v1.4.3`.
+- **Since then:** on 2026-12-08 the pipeline's Linux job with Spec Kit 1.4.8 ran on GitHub for the first time, on pull request 17, and passed. Upstream published 1.4.9 on 2026-12-08 and 1.5.0 on 2026-12-09. On 2026-12-12 the kit's tests passed with 1.5.0 on Linux, where this was written, and the owner moved the newest tested release to it. "Changed on 2026-12-12", below, has that and UPR-6.
 
 ## Why
 
@@ -61,7 +62,29 @@ On 2026-12-07 this was looked at again (sources 1 and 2).
 2. The project's pin is the release that set the project up, not one fixed release for every project.
 3. The newest tested release is `1.4.8`, the newest on PyPI on 2026-12-07.
 
+## Changed on 2026-12-12: the newest tested release moves to 1.5.0
+
+Upstream published 1.4.9 on 2026-12-08 and 1.5.0 on 2026-12-09 (source 3). On 2026-12-12 the kit's tests ran with 1.5.0 on Linux with Python 3.13, on the kit as pull request 17 had it: 950 passed, and the 2 that need a clone of the healthcare repository were skipped (source 4). The agent told the owner, and said that moving the newest tested release touches the charter's D6. The owner answered "move to 1.5.0" at 19:49 UTC. This is the move that "What this does not do" leaves to a person.
+
+| ID | Requirement |
+|---|---|
+| UPR-6 | The newest release the kit was tested with is 1.5.0. `agentic_kit/upstream.py` says so, and what UPR-3 holds to it follows: the pipeline's Linux job on Python 3.13 installs 1.5.0, and the install guide names it. The release workflow's job that tests installs the newest tested release as well, and a test holds it to that, which no test did. The notice, the README, the install guide, the limits and the charter's D6 name 1.5.0 where they named 1.4.8 as the newest tested release. A sentence that carries a date and says what was tried on that date stays as it is. |
+
+- **AC-006** (verifies UPR-6): Then the newest tested release in `agentic_kit/upstream.py` is 1.5.0; the release workflow's job that tests installs it, and no other release; `NOTICE.md`, the README, `docs/install.md`, `docs/limits.md` and the charter's D6 name it as the newest tested release, and none of them still names 1.4.8 as that; and `CK-UPSTREAM-PIN` passes with no note at 1.4.8, 1.4.9 and 1.5.0, and with a note that names 1.5.0 at 1.5.1 and at 1.6.0. AC-003 holds the pipeline's Linux job and the install guide to the same release, as before. Given the change pushed, When GitHub runs the pipeline, Then its Linux job on Python 3.13 passes with Spec Kit 1.5.0. That last part is the run the move asks for, and it is met by a run and not by a test.
+
+What this does not do:
+
+- **It does not try 1.5.0 on Windows or macOS.** The Windows job keeps the oldest release, 1.4.3.
+- **It does not keep 1.4.8 in the pipeline.** The pipeline tries the two ends. A release between them is one it no longer installs.
+- **It does not look into what 1.4.9 and 1.5.0 change.** Upstream's list of changes was read and no more. It says that 1.5.0 deprecates Windows PowerShell 5.1; what that means for `install.ps1`, which the install guide starts with `powershell`, was not looked into.
+
+Unverified: the pipeline has not run with 1.5.0 on GitHub. Its first run is the owner's push of this change.
+
+One decision here is the owner's to change: the pipeline installs the two ends and nothing between them. A third job on 1.4.8 would keep trying the release most projects were set up with until this week.
+
 ## Sources
 
 1. `https://pypi.org/pypi/specify-cli/json`, read on 2026-12-07 between 05:25 and 05:35 UTC: the upload times of 1.4.3, 1.4.5 and 1.4.8, and 1.4.8 as the newest release.
 2. The kit's files as `main` has them at `3ff6303`, with `specify-cli==1.4.8` installed by `pip` into a virtual environment on Python 3.12.3, on Linux, on 2026-12-07 between 05:25 and 05:35 UTC: `python -m pytest tests/test_install_walk.py tests/test_first_live_runs.py tests/test_mcp.py -q`.
+3. `https://pypi.org/pypi/specify-cli/json`, read on 2026-12-12 at 19:29 UTC: 1.4.9 uploaded on 2026-12-08, 1.5.0 on 2026-12-09, and 1.5.0 as the newest release. Upstream's `CHANGELOG.md` on its main branch, read at the same time, for what 1.4.9 and 1.5.0 list as changed.
+4. The kit's files as `6f417eb` has them, with `specify-cli==1.5.0` and `pytest==9.1.1` installed by `pip` into a virtual environment on Python 3.13.18, on Linux, on 2026-12-12 between 19:30 and 19:38 UTC: `python -m pytest tests -q -rs`.
