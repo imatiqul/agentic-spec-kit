@@ -902,7 +902,8 @@ def test_AC_020_the_extension_has_the_shape_of_its_siblings_and_adds_nothing_to_
     sibling = yaml.safe_load((ROOT / "extensions" / "agentic-connect" / "extension.yml").read_text(encoding="utf-8"))
     assert set(manifest) == {"schema_version", "extension", "requires", "provides", "tags"} and set(manifest["extension"]) == set(sibling["extension"])
     assert manifest["extension"]["id"] == "agentic-mcp" and manifest["extension"]["version"] == agentic_kit_mcp.__version__
-    assert manifest["requires"] == {"speckit_version": ">=1.4.3", "extensions": [{"id": "agentic", "version": ">=0.1.0"}]}
+    # Every part carries the kit's one version, and requires the others at it or later (REL-7, docs/design/release-by-name.md).
+    assert manifest["requires"] == {"speckit_version": ">=1.4.3", "extensions": [{"id": "agentic", "version": f">={agentic_kit_mcp.__version__}"}]}
     assert [(EXTENSION / command["file"]).is_file() for command in manifest["provides"]["commands"]] == [True]
     assert (EXTENSION / "README.md").is_file() and SERVER.is_file() and "agentic_kit_mcp" in LOADED, "the plugin loader finds the package like any other"
     named = [path.relative_to(ROOT).as_posix() for folder in ("scripts", "presets", "bundles", "workflows", "steps") for path in (ROOT / folder).rglob("*")

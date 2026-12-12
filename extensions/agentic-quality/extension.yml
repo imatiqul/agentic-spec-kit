@@ -3,7 +3,7 @@ schema_version: "1.0"
 extension:
   id: "agentic-quality"
   name: "Agentic Spec Kit — Quality"
-  version: "0.4.0"
+  version: "0.7.0"
   description: "Quality packs that a spec's tier and what it touches switch on: threat model and security evidence, privacy impact, test depth, AI evaluation and safety, infrastructure and release readiness, decision records and the incident loop."
   author: "Atiqul Islam"
   repository: "https://github.com/imatiqul/agentic-spec-kit"
@@ -13,9 +13,9 @@ requires:
   speckit_version: ">=1.4.3"
   extensions:
     - id: "agentic"
-      version: ">=0.1.0"
+      version: ">=0.7.0"
     - id: "agentic-system"
-      version: ">=0.2.0"
+      version: ">=0.7.0"
 
 provides:
   commands:

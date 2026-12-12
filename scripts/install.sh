@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Install agentic-spec-kit into an initialised Spec Kit project.
 # Usage: scripts/install.sh <project-dir> <lite|standard|regulated> [pack]
-# Bundles cannot be used yet: Spec Kit 1.4.3 resolves bundle components only through catalogs,
-# and this kit has no published catalog. This script runs the same installs a bundle would.
+# Run it again, with the same profile, to take a newer kit: docs/upgrade.md.
+# It installs what the bundle of the profile lists (bundles/, held to this script by tests/test_releases.py). A bundle
+# cannot be installed by its name: Spec Kit resolves a bundle's parts only through catalogs, and this kit has published none.
 set -euo pipefail
 kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 project="${1:?project directory}"; profile="${2:?lite, standard or regulated}"; pack="${3:-}"
@@ -18,7 +19,11 @@ if [ "$profile" != lite ]; then
   specify extension add --dev "$kit/extensions/agentic-connect" --force
 fi
 specify extension add --dev "$kit/extensions/agentic-team" --force
-specify preset add --dev "$kit/presets/agentic-$profile"
+if [ -d ".specify/presets/agentic-$profile" ]; then  # installed before: Spec Kit refuses to add a preset twice, and updates it in place (REL-1)
+  specify preset update "agentic-$profile" --dev "$kit/presets/agentic-$profile"
+else
+  specify preset add --dev "$kit/presets/agentic-$profile"
+fi
 specify workflow step add agentic-gate --dev "$kit/steps/agentic-gate" --force
 for wf in agentic-sdd agentic-sdd-team agentic-sdd-sequential; do specify workflow add --dev "$kit/workflows/$wf"; done
 # Python compiles the kit's code where it runs. Those files are per machine and do not belong in the repository (LIV-9).

@@ -32,6 +32,20 @@ jobs:
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}   # passed through the environment, never pasted into the command
         run: |
           # Compared with the commit before the push, so contract, version and migration changes are seen here too.
-          python .specify/extensions/agentic/scripts/agentic.py check --base-ref "${{ github.event.before }}"
+          # The files the push changed go to the drift check, CK-DRIFT-SPEC, which says that it was skipped without
+          # them. A renamed file is listed under both names, so a file moved out of a spec's paths is seen.
+          # On the first push of a branch GitHub knows no commit before it and gives forty zeros: then no base and
+          # no list are given.
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            set -- --base-ref "$BEFORE"
+            changed="$(mktemp)"
+            if git -c core.quotePath=false diff --name-only --no-renames "$BEFORE" HEAD > "$changed"; then
+              set -- "$@" --changed-files "$changed"
+            fi
+          else
+            set --
+          fi
+          python .specify/extensions/agentic/scripts/agentic.py check "$@"

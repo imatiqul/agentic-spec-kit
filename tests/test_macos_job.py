@@ -82,4 +82,5 @@ def test_AC_003_off_windows_the_walk_takes_the_bash_script_alone_even_where_powe
     assert [name for name, _, _ in walk.installers()] == ["install.sh"]
     monkeypatch.setattr(walk.os, "name", "nt")
     monkeypatch.setattr(walk, "bash_program", lambda: "C:/Program Files/Git/bin/bash.exe")
-    assert [name for name, _, _ in walk.installers()] == ["install.ps1", "install.sh"], "on Windows both, its own first"
+    assert [name for name, _, _ in walk.installers()] == ["install.ps1", "install.ps1-windows-powershell", "install.sh"], \
+        "on Windows its own first, once under each PowerShell (WIN-13), then bash"

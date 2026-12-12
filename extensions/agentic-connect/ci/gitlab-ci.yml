@@ -31,7 +31,13 @@ agentic-checks:
         git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
         set -- --base-ref "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
       elif [ -n "$CI_COMMIT_BEFORE_SHA" ] && [ "$CI_COMMIT_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+        # The files the push changed go to the drift check, CK-DRIFT-SPEC, which says that it was skipped without them.
+        # A renamed file is listed under both names.
         set -- --base-ref "$CI_COMMIT_BEFORE_SHA"
+        changed="$(mktemp)"
+        if git -c core.quotePath=false diff --name-only --no-renames "$CI_COMMIT_BEFORE_SHA" HEAD > "$changed"; then
+          set -- "$@" --changed-files "$changed"
+        fi
       else
         set --
       fi

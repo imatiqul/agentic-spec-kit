@@ -41,9 +41,17 @@ stages:
               # A pull request is compared with origin/main. A build of main is compared with the commit before it, as
               # the notify job below does: origin/main is then the commit being built, and nothing would have changed.
               # For a merge commit that is main before the merge. Of several commits pushed at once, only the last is compared.
+              # On a build of main the files that commit changed go to the drift check, CK-DRIFT-SPEC, which says that
+              # it was skipped without them. A renamed file is listed under both names. (Backticks, because Azure
+              # Pipelines reads a dollar sign and a bracket as one of its own values.)
               base="origin/main"
-              if [ "$(Build.SourceBranch)" = "refs/heads/main" ]; then base="HEAD~1"; fi
-              python .specify/extensions/agentic/scripts/agentic.py connect run --base-ref "$base" --commit "$(Build.SourceVersion)" --summary "$(Build.ArtifactStagingDirectory)/agentic.md"
+              set --
+              if [ "$(Build.SourceBranch)" = "refs/heads/main" ]; then
+                base="HEAD~1"
+                changed=`mktemp`
+                if git -c core.quotePath=false diff --name-only --no-renames "$base" HEAD > "$changed"; then set -- --changed-files "$changed"; fi
+              fi
+              python .specify/extensions/agentic/scripts/agentic.py connect run --base-ref "$base" "$@" --commit "$(Build.SourceVersion)" --summary "$(Build.ArtifactStagingDirectory)/agentic.md"
             displayName: Checks
           - publish: $(Build.ArtifactStagingDirectory)/agentic.md
             artifact: agentic-summary

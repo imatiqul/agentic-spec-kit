@@ -14,7 +14,7 @@ from agentic_kit import core
 from . import checks_change, checks_map, discover, programme, sample
 from .mapmodel import MAP_PATH, load_map
 
-__version__ = "0.2.0"
+__version__ = "0.7.0"
 
 core.ROLE_HOOKS.append(checks_map.role_hook)
 core.MANIFEST_HOOKS.append(checks_map.manifest_hook)

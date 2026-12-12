@@ -20,7 +20,7 @@ from agentic_kit_system.mapmodel import CONTRACT_TYPES, DATA_TYPES, load_map, re
 from . import checks_ai, checks_feedback, checks_quality, checks_release, sample
 from .common import spec_tier, touched, touches
 
-__version__ = "0.4.0"
+__version__ = "0.7.0"
 
 core.SAMPLE_HOOKS.append(sample.extend_sample)
 core.FIXTURE_HOOKS.append(sample.fixtures)
