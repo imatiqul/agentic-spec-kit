@@ -203,7 +203,7 @@ def test_AC_006_the_newest_tested_release_is_1_5_0_and_what_names_it_agrees(tmp_
             "README.md": [f"its pipeline installs it through {oldest} and {newest}"],
             "docs/install.md": [f"the kit is tested with {oldest} and {newest}", f"{oldest}, on Windows, and {newest}, the newest on PyPI on 2026-12-12, on Linux",
                                 f"On a release newer than {newest}, `doctor` passes"],
-            "docs/limits.md": [f"The newest tested release is Spec Kit {newest}, since 2026-12-12", "That job has not run on GitHub with 1.5.0",
+            "docs/limits.md": [f"The newest tested release is Spec Kit {newest}, since 2026-12-12", "when this was written, that job had not run on GitHub with 1.5.0",
                                "Nothing was tried with 1.5.0 on Windows or macOS"],
             "docs/prompts/00-charter.md": [f"tested through `specify-cli` {newest}, dated 2026-12-09", "Amended 2026-12-12: tested through 1.5.0", '"move to 1.5.0"']}
     for rel, each in says.items():
