@@ -2,7 +2,7 @@
 
 agentic-spec-kit builds on [github/spec-kit](https://github.com/github/spec-kit)
 (MIT, Copyright GitHub, Inc.): built on `v1.4.3` (commit `980b3d0`, 2026-11-19) and
-tested through `specify-cli` 1.4.8 (2026-12-04).
+tested through `specify-cli` 1.5.0 (2026-12-09).
 It is delivered as extensions, presets, workflows and bundles on unmodified upstream.
 It is not affiliated with or endorsed by GitHub.
 

@@ -36,7 +36,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install what the tests need, and Spec Kit at the newest release the kit was tested with
-        run: python -m pip install "pyyaml==6.0.3" "pytest==9.1.1" "specify-cli==1.4.8"
+        run: python -m pip install "pyyaml==6.0.3" "pytest==9.1.1" "specify-cli==1.5.0"
       - name: The tag is the kit's one version
         env:
           TAG: ${{ github.ref_name }}   # passed through the environment, never pasted into the command

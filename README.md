@@ -549,7 +549,7 @@ Slices 0.5 and 0.6 were added at the owner's request on 2026-11-21 and are not y
 ## Working rules for this repository
 - Agents never merge, mark a pull request ready, or approve. Since 2026-11-22 an agent may commit and push a change the owner has approved (charter D4); before that the owner committed each phase's work to `main` himself. Since 2026-11-26 the kit's own changes reach `main` through pull requests that the owner opens and merges: sixteen by 2026-12-07.
 - No real personal or health data, and no secrets.
-- Built on spec-kit `v1.4.3`, and accepts every later release: its pipeline installs it through 1.4.3 and 1.4.8, and on a newer one `doctor` passes with a note ([`docs/design/upstream-releases.md`](docs/design/upstream-releases.md)).
+- Built on spec-kit `v1.4.3`, and accepts every later release: its pipeline installs it through 1.4.3 and 1.5.0, and on a newer one `doctor` passes with a note ([`docs/design/upstream-releases.md`](docs/design/upstream-releases.md)).
 
 ## Licence
 MIT. See `LICENSE` and `NOTICE.md`.

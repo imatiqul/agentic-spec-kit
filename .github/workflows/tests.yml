@@ -35,7 +35,7 @@ jobs:
             pytest: "9.2.0"
           - python: "3.13"
             pytest: "9.1.1"
-            speckit: "1.4.8"   # the newest release the kit was tested with
+            speckit: "1.5.0"   # the newest release the kit was tested with
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:

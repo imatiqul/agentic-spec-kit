@@ -772,6 +772,35 @@ def test_AC_011_an_installed_workflow_is_the_kits_bytes_or_on_windows_the_same_l
         assert "with Windows line ends" in text and "workflow" in text, f"{rel} does not say what Spec Kit writes on Windows"
 
 
+# ── REL-16: what the second run on GitHub showed ────────────────────────────────────
+
+def test_AC_012_the_documents_say_what_the_second_run_showed_and_what_is_still_not_known():
+    def section(rel: str, heading: str) -> str:
+        found = re.search(rf"^{re.escape(heading)}[^\n]*\n(.*?)(?=^#{{2,3}} |\Z)", read(rel), re.S | re.M)
+        assert found, f"{rel} has no section {heading}"
+        return found.group(1)
+
+    by_name = section("docs/limits.md", "## A release that installs by name")
+    limits, guide = " ".join(by_name.split()), " ".join(section("docs/install.md", "### Install by name").split())
+    for rel, text, says in (("docs/limits.md", limits, "On Windows the tests that install by name passed on 2026-12-08"),
+                            ("docs/install.md", guide, "it passed on Windows with Spec Kit 1.4.3")):
+        assert says in text and "2026-12-08" in text, f"{rel} does not say that the tests that install by name passed on Windows, and when"
+        for gone in ("did not pass", "that has not run", "have not run on Windows", "stopped where it compares"):
+            assert gone not in text, f"{rel} still says of installing by name: {gone}"
+
+    # Each point of the limits is one line. What ran on Windows is held in the point that says so, and not in the one about Linux.
+    points = [line for line in by_name.splitlines() if line.startswith("- **On Windows")]
+    assert len(points) == 2, "docs/limits.md has two points on Windows and installing by name: what ran there, and what Spec Kit writes there"
+    ran, writes = points
+    for point, says in ((ran, ("On Windows the tests that install by name passed on 2026-12-08", "the Lite, Standard and Regulated bundles installed by name",
+                               "the newcomer's walk passed in a project installed that way", "the MCP extension installed by name", "a project moved to a newer release",
+                               "a changed file of each kind was refused", "no person has installed by name on a machine of their own", "Nothing of it ran on macOS")),
+                        (writes, ("with Windows line ends", "the second run on Windows bore it out", "no workflow was run on Windows in a project installed by name",
+                                  "nobody has told upstream"))):
+        for words in says:
+            assert words in point, f"docs/limits.md does not say, in the point that starts {point[:60]!r}: {words}"
+
+
 # ── REL-12: the release workflow ────────────────────────────────────────────────────
 
 def test_AC_007_the_release_workflow_runs_on_a_tag_alone_and_only_a_job_that_runs_no_test_can_write():

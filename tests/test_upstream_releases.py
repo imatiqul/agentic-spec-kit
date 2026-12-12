@@ -1,4 +1,4 @@
-"""Which Spec Kit releases the kit accepts (UPR-1 to UPR-5, docs/design/upstream-releases.md).
+"""Which Spec Kit releases the kit accepts (UPR-1 to UPR-6, docs/design/upstream-releases.md).
 
 Each test is named after the acceptance criterion it proves. AC-004 is the newcomer's walk, tests/test_install_walk.py,
 as it stands: it needs Spec Kit, and it passes on whichever release of the range is installed where the tests run.
@@ -182,3 +182,39 @@ def test_AC_005_the_guide_installs_spec_kit_without_naming_one_release():
     limits = (ROOT / "docs" / "limits.md").read_text(encoding="utf-8")
     assert "passes with a note" in limits
     assert "before upstream publishes it" in limits
+
+
+# ── UPR-6: the newest tested release moved to 1.5.0, and what names it followed ───
+
+def test_AC_006_the_newest_tested_release_is_1_5_0_and_what_names_it_agrees(tmp_path):
+    oldest, newest = ends()
+    assert (oldest, newest) == ("1.4.3", "1.5.0")
+
+    release = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    tested = " ".join(str(step.get("run", "")) for step in release["jobs"]["tested"]["steps"])
+    assert f'"specify-cli=={newest}"' in tested, "the release workflow's job that tests installs the newest tested release"
+    whole = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert whole.count("specify-cli") == 1, "and no other release, in no other job"
+
+    def text(rel: str) -> str:
+        return " ".join((ROOT / rel).read_text(encoding="utf-8").split())
+
+    says = {"NOTICE.md": [f"tested through `specify-cli` {newest} (2026-12-09)"],
+            "README.md": [f"its pipeline installs it through {oldest} and {newest}"],
+            "docs/install.md": [f"the kit is tested with {oldest} and {newest}", f"{oldest}, on Windows, and {newest}, the newest on PyPI on 2026-12-12, on Linux",
+                                f"On a release newer than {newest}, `doctor` passes"],
+            "docs/limits.md": [f"The newest tested release is Spec Kit {newest}, since 2026-12-12", "That job has not run on GitHub with 1.5.0",
+                               "Nothing was tried with 1.5.0 on Windows or macOS"],
+            "docs/prompts/00-charter.md": [f"tested through `specify-cli` {newest}, dated 2026-12-09", "Amended 2026-12-12: tested through 1.5.0", '"move to 1.5.0"']}
+    for rel, each in says.items():
+        for words in each:
+            assert words in text(rel), f"{rel} does not say: {words}"
+        for gone in ("tested through `specify-cli` 1.4.8", "tested with 1.4.3 and 1.4.8", "through 1.4.3 and 1.4.8", "newer than 1.4.8", "is still 1.4.8"):
+            assert gone not in text(rel), f"{rel} still names 1.4.8 as the newest tested release: {gone}"
+
+    selftest.build_sample(tmp_path)
+    for at, noted in (("1.4.8", False), ("1.4.9", False), ("1.5.0", False), ("1.5.1", True), ("1.6.0", True)):
+        both(tmp_path, at)
+        result = check(tmp_path)
+        assert result.ok and bool(result.notes) is noted, (at, said(result), result.notes)
+        assert not noted or "1.5.0" in result.notes[0], (at, result.notes)

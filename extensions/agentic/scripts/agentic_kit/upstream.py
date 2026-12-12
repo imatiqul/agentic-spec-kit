@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 OLDEST = "1.4.3"         # charter D6: the release the kit was built on. Every manifest of the kit asks for it or later.
-NEWEST_TESTED = "1.4.8"  # the newest release the kit's own pipeline installs the kit through (.github/workflows/tests.yml)
+NEWEST_TESTED = "1.5.0"  # the newest release the kit's own pipeline installs the kit through (.github/workflows/tests.yml)
 MARKER = ".specify/init-options.json"  # `specify init` records the release that set the project up here
 
 _RELEASE = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
