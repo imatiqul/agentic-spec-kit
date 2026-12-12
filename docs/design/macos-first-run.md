@@ -7,6 +7,7 @@
   1. The owner pushed the branch `ci/macos-job` on 2026-12-08, and the push started the run. AC-004 of `docs/design/macos-job.md` asks for its result to be recorded, whatever it is. This document is that record.
   2. What failed is what one test expected, and not the kit: on macOS the kit did what it does on Linux, and passed on what git said.
 - **Unverified:** the fix has not run on macOS. The next run of the job shows whether the unit tests pass there. Nothing here says that the kit works on macOS: this is one run on one runner image, with Spec Kit 1.4.3, and no person has run the kit on a Mac of their own.
+- **Since then:** the second run, 48066564292, on the push of `c773b1a` on 2026-12-08 between 13:06 and 13:19 UTC, on the same runner image. The unit tests passed: 918 passed and 2 were skipped, in 10 minutes 57 seconds. The self-test passed on 109 fixtures, and the golden tasks and the demo passed. AC-006 is met. With the change of 2026-12-12 the job is one of `tests.yml` (`docs/design/macos-job.md`, "Changed on 2026-12-12").
 
 ## What the run showed
 
