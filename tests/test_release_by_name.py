@@ -3,7 +3,8 @@
 Each test is named after the acceptance criterion it proves. AC-001 to AC-004 run the two scripts under `scripts/` and
 read what they write; AC-008 and AC-009 read the documents. AC-007 reads the release workflow and, where bash, git and
 sha256sum are there, runs the scripts of its steps one by one, with a stand-in for `gh` and one for the tests. That is
-a rehearsal: the workflow itself has not run on GitHub, and no release exists.
+a rehearsal: the workflow itself has not run on GitHub, and no release exists. The rehearsal holds the files that `gh`
+is called with and not their order, which is the shell's and follows the system's locale (MAC-9).
 
 AC-005, AC-006 and AC-010 install the kit by name through the real Spec Kit, from a stand-in for GitHub's release host that
 runs inside the test, on 127.0.0.1: the same paths, the same two redirects, files served the same way. Its certificate
@@ -135,6 +136,19 @@ def release_files(version: str) -> list[str]:
                    *(f"workflow-{name}-{version}.yml" for name in WORKFLOWS), f"step-{STEP}-{version}-step.yml",
                    f"step-{STEP}-{version}-init.py", *(f"bundle-{name}-{version}.zip" for name in BUNDLES),
                    *(f"{kind}.json" for kind in KINDS), "SHA256SUMS"])
+
+
+def not_the_release(files: list[str], version: str) -> list[str]:
+    """What a list of files has too few of, too many of or more than once, held against the files of a release under
+    `dist/`. Empty when each file of the release is there once and nothing else is.
+
+    The order is not held. The release workflow hands `dist/*` to `gh`, and the shell lists the files in the order of
+    the system's locale: `SHA256SUMS` first on GitHub's Linux runner, and after `presets.json` on macOS, where the
+    rehearsal first ran on 2026-12-13 (MAC-9, docs/design/macos-job.md)."""
+    release = [f"dist/{name}" for name in release_files(version)]
+    return ([f"missing: {name}" for name in release if name not in files]
+            + [f"not a file of the release: {name}" for name in sorted(set(files)) if name not in release]
+            + [f"{files.count(name)} times: {name}" for name in sorted(set(files)) if files.count(name) > 1])
 
 
 def build(kit: Path, out: Path, *more) -> Path:
@@ -953,7 +967,7 @@ for word in "$@"; do printf '%s\\n' "$word" >> "$CALLED_WITH"; done
     words = called.read_text(encoding="utf-8").splitlines()
     assert words[:7] == ["release", "create", f"v{version}", "--draft", "--verify-tag", "--title", f"agentic-spec-kit {version}"], words[:7]
     assert words[7] == "--notes" and f"https://github.com/imatiqul/agentic-spec-kit/blob/v{version}/docs/install.md#install-by-name" in words[8]
-    assert words[9:] == [f"dist/{name}" for name in release_files(version)], "one call, with every file of the release and nothing else"
+    assert not_the_release(words[9:], version) == [], "one call, with every file of the release, each once, and nothing else"
 
 
 # ── REL-13, REL-14: the documents ───────────────────────────────────────────────────

@@ -3,7 +3,8 @@
 `specify init`, the kit's install script, `init`, `team init`, one person in roles.yml, `doctor`, `check`, `selftest`,
 and one spec taken to an open gate: sections "Before you start" and 1 to 3 of docs/install.md. On Windows the install
 script is install.ps1, run through PowerShell, and install.sh is tried as well where bash is there. Elsewhere it is
-install.sh alone, run through bash: install.ps1 is written for Windows.
+install.sh alone, run through bash: install.ps1 is written for Windows. On Windows install.ps1 is run once under each
+PowerShell the system has (WIN-13, docs/design/windows-powershell.md).
 
 Skipped where `specify` is not installed. No network is reached: `gh` is given no sign-in, so the one check that
 asks GitHub something says it could not run. Run: python -m pytest tests/test_install_walk.py -q
@@ -49,18 +50,27 @@ def bash_program():
     return shutil.which("bash")
 
 
+# The two PowerShells of a Windows machine, each with the name its cases carry (WIN-13). A name has no space, so that
+# `-k` takes it, and each begins with the script's name, so that `-k install.ps1` takes both.
+POWERSHELLS = (("pwsh", "install.ps1"),                                # PowerShell 7 or later, where someone installed it
+               ("powershell", "install.ps1-windows-powershell"))       # Windows PowerShell 5.1, which every Windows has
+
+
 def installers():
     """The install scripts this system can run, its own first: (name, the command up to the project's path, what follows it).
 
     install.ps1 is run on Windows only. It writes its paths with backslashes, and PowerShell on Linux or macOS hands a
     path to Spec Kit as it is written. GitHub's Linux and macOS runners have PowerShell, so without this the walk
-    would have tried the script there the day the Linux job got Spec Kit (2026-12-07; it was never run there)."""
-    powershell = (shutil.which("pwsh") or shutil.which("powershell")) if os.name == "nt" else None
+    would have tried the script there the day the Linux job got Spec Kit (2026-12-07; it was never run there).
+
+    On Windows it is run once under each PowerShell that is there (WIN-13): PowerShell 7, and Windows PowerShell 5.1,
+    which is the one every Windows has. Until 2026-12-12 the first that was found ran it, and GitHub's runner has `pwsh`."""
     bash = bash_program()
     found = []
-    if powershell:
-        found.append(("install.ps1", [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                                      str(ROOT / "scripts" / "install.ps1"), "-Project"], ["-Profile", "lite"]))
+    for program, name in POWERSHELLS if os.name == "nt" else ():
+        if shutil.which(program):
+            found.append((name, [shutil.which(program), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                 str(ROOT / "scripts" / "install.ps1"), "-Project"], ["-Profile", "lite"]))
     if bash:
         found.append(("install.sh", [bash, (ROOT / "scripts" / "install.sh").as_posix()], ["lite"]))
     if os.name != "nt":
