@@ -1485,13 +1485,13 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
     limits = flat(read("docs/limits.md"))
     by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
     for words in ("- **A script tries a published release where it is published, and a workflow runs it on three systems. Its first run, on 2026-12-13, passed in four jobs "
-                  "of six; in the other two, GitHub's limit refused one install** (REL-21, REL-22, REL-24).",
+                  "of six, and in the other two GitHub's limit refused one install; its second, the same day, passed in all six** (REL-21, REL-22, REL-24, REL-27).",
                   "runs the install guide's five catalog lines as they are written, installs the bundle by its name, holds every installed file to the kit's",
                   "On 2026-12-13 it ran against release 0.7.0 on GitHub, on Linux, with Spec Kit 1.5.0 and with 1.4.3, and ended with 0 both times.",
                   "`.github/workflows/release-check.yml` runs it on Linux, Windows and macOS, each with both of those Spec Kit releases, "
                   "when a release is published and when a person starts it for a tag.",
-                  "On 2026-12-13, when this was written, no run of the workflow had the script's second try yet, so Windows with Spec Kit 1.4.3 and Linux with 1.5.0 "
-                  "had still to pass; its page on GitHub has the runs since.",
+                  "The owner started it again that day at 22:01 UTC, on the commit that has that change (run 49169764767): all six jobs passed, on Linux, Windows and "
+                  "macOS, each with Spec Kit 1.4.3 and with 1.5.0.",
                   "The kit's tests run the script against the stand-in.",
                   "- **The kit can be taken out of a project again, and that was tried on new projects alone** (`docs/remove.md`, REL-19, REL-20).",
                   "After an install by name one command removes a bundle's parts, and five more take the catalogs out of the project's lists; "
@@ -1526,7 +1526,8 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
                   "| `.github/workflows/release-check.yml` | Runs `scripts/check_release.py` on Linux, Windows and macOS, each with the oldest Spec Kit the kit supports "
                   "and the newest it was tested with, when a release is published and when a person starts it for a tag",
                   "It can only read. It first ran on 2026-12-13, for release 0.7.0: four of its six jobs passed, and in the other two GitHub's limit on requests without "
-                  "a sign-in refused one install; the script now runs such a line once more (`docs/limits.md`). Its page on GitHub has the runs since. |",
+                  "a sign-in refused one install; the script now runs such a line once more (`docs/limits.md`). Its second run, the same day with that change, passed in "
+                  "all six jobs. Its page on GitHub has the runs since. |",
                   "| `docs/release-notes.md` | What each slice contains, and each change since. Release 0.7.0 is published since 2026-12-13. |"):
         assert words in readme, f"README.md does not say: {words}"
     assert "nothing has been released" not in readme
@@ -1543,7 +1544,8 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
                   "The checkouts do not keep the workflow's token and no other step is given it",
                   "It first ran on 2026-12-13, for v0.7.0: four of its six jobs passed, and in the other two GitHub refused one install for its limit on requests "
                   "without a sign-in, 60 an hour for one address.",
-                  "The script now runs such a line once more (REL-24): Spec Kit then takes each file from its own address. Its page on GitHub has the runs since."):
+                  "The script now runs such a line once more (REL-24): Spec Kit then takes each file from its own address. Its second run, the same day with that "
+                  "change, passed in all six jobs. Its page on GitHub has the runs since."):
         assert words in check, f"the head of release-check.yml does not say: {words}"
 
 
@@ -1613,4 +1615,30 @@ def test_AC_024_the_documents_say_what_to_do_at_githubs_limit_and_what_the_first
         for gone in ("workflow had not run", "it had not run; its page", "had not run on 2026-12-13", "they had run on Linux alone",
                      "Not tried against GitHub that day: any of it on Windows or macOS", "fetched the files was not looked at",
                      "only with the Lite profile", "has never been run with another profile"):
+            assert gone not in text, f"{rel} still says: {gone}"
+
+
+# ── REL-27: the release check's second run ─────────────────────────────────────────────
+
+def test_AC_025_the_documents_say_that_the_second_run_passed_in_all_six_jobs_and_that_no_line_was_refused():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    limits, guide, readme = (flat(read(rel)) for rel in ("docs/limits.md", "docs/install.md", "README.md"))
+    by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
+    for words in ("its second, the same day, passed in all six** (REL-21, REL-22, REL-24, REL-27).",
+                  "The owner started it again that day at 22:01 UTC, on the commit that has that change (run 49169764767): all six jobs passed, on Linux, Windows and macOS, "
+                  "each with Spec Kit 1.4.3 and with 1.5.0.",
+                  "No line was refused in that run, so none ran twice: the second try has met the imitation and the tests' stand-in, and not yet GitHub's own refusal. "
+                  "Its page on GitHub has the runs since."):
+        assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
+    assert ("as the point above on `rate limit exceeded` says. Its second run, later that day, passed in all six jobs: the three systems, each with both Spec Kit "
+            "releases.") in guide, "docs/install.md does not say that the second run passed"
+    assert "Its second run, the same day with that change, passed in all six jobs. Its page on GitHub has the runs since. |" in readme
+    head = flat(" ".join(line.lstrip("# ") for line in RELEASE_CHECK.read_text(encoding="utf-8").split("\nname: release check\n")[0].splitlines()))
+    assert "Its second run, the same day with that change, passed in all six jobs. Its page on GitHub has the runs since." in head
+
+    # What the second run put out of date: no document says it of today.
+    for rel, text in (("docs/limits.md", limits), ("docs/install.md", guide), ("README.md", readme), ("the head of release-check.yml", head)):
+        for gone in ("had still to pass", "had the script's second try yet"):
             assert gone not in text, f"{rel} still says: {gone}"

@@ -8,7 +8,8 @@
 # workflow's token and no other step is given it, so Spec Kit asks GitHub as a person who is not signed in does.
 # It first ran on 2026-12-13, for v0.7.0: four of its six jobs passed, and in the other two GitHub refused one install
 # for its limit on requests without a sign-in, 60 an hour for one address. The script now runs such a line once more
-# (REL-24): Spec Kit then takes each file from its own address. Its page on GitHub has the runs since.
+# (REL-24): Spec Kit then takes each file from its own address. Its second run, the same day with that change,
+# passed in all six jobs. Its page on GitHub has the runs since.
 name: release check
 on:
   release:
