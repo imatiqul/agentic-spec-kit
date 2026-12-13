@@ -439,14 +439,20 @@ class Host:
     `web` answers as github.com does. It sends <repository>/releases/latest/download/<file> on to the newest release's
     <repository>/releases/download/<tag>/<file>, and that on to `files`, a second server, at an address that does not
     name the file and carries a query: as GitHub sends a download on to the host that stores it. There the file comes
-    as application/octet-stream. Everything else is not found."""
+    as application/octet-stream. Everything else is not found.
+
+    `refuse` names files whose address on `web` is refused, and how many more times: with status 403 and the words that
+    GitHub's API gave two jobs of the release check on 2026-12-13, when it had answered their addresses as often as it
+    does in an hour without a sign-in (REL-24)."""
     REPOSITORY = "/imatiqul/agentic-spec-kit"
+    LIMIT = "rate limit exceeded"
 
     def __init__(self, cert: Path, key: Path):
         self.releases: dict[str, Path] = {}      # tag: the folder that release was built into
         self.latest = None
         self.stored: list[tuple[str, str]] = []  # what each address on `files` gives: (tag, file)
         self.asked: list[str] = []               # every path asked for, in order
+        self.refuse: dict[str, int] = {}         # a file's name: how many more times its address is refused
         self.lock = threading.Lock()
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(str(cert), str(key))
@@ -492,6 +498,12 @@ class Host:
             self.asked.append(request.path)
             if on_web and path.startswith(f"{self.REPOSITORY}/releases/latest/download/") and len(words) == 7 and self.latest:
                 return self.send_on(request, f"{self.base}/releases/download/{self.latest}/{words[6]}")
+            if on_web and path.startswith(f"{self.REPOSITORY}/releases/download/") and len(words) == 7 and self.refuse.get(words[6], 0) > 0:
+                self.refuse[words[6]] -= 1
+                request.send_response(403, self.LIMIT)
+                request.send_header("Content-Length", "0")
+                request.end_headers()
+                return None
             if on_web and path.startswith(f"{self.REPOSITORY}/releases/download/") and len(words) == 7 \
                     and words[5] in self.releases and (self.releases[words[5]] / words[6]).is_file():
                 self.stored.append((words[5], words[6]))
@@ -997,10 +1009,14 @@ def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_again
                   "- **The release job has run twice, on 2026-12-13, and passed both times.**", "Run 49059479847", "run 49061437210 made the draft that was published",
                   "the 18 tests of the release passed with none skipped", "both jobs built the same 25 files",
                   "What has not run on GitHub is a step that stops the job", "are held by the rehearsal alone",
-                  "- **Installing by name runs against a stand-in in the pipeline, and ran against GitHub itself on 2026-12-13, on Linux.**",
+                  "- **Installing by name runs against a stand-in in the pipeline, and ran against GitHub itself on 2026-12-13: by hand on Linux, "
+                  "and in the release check on Linux, Windows and macOS.**",
                   "the Lite bundle and the MCP extension with Spec Kit 1.5.0 and with 1.4.3, and the Standard and Regulated bundles with 1.5.0. Each installed",
-                  "Each installed, file for file what the kit has at the tag", "Which of Spec Kit's two ways fetched the files was not looked at",
-                  "Not tried against GitHub that day: any of it on Windows or macOS, where the pipeline runs it against the stand-in; and an update, since there is one release."):
+                  "Each installed, file for file what the kit has at the tag",
+                  "A log of the requests, taken later that day, shows the first way: Spec Kit asked GitHub's API twice for each archive and each workflow, "
+                  "and took the step's two files and the catalogs from their own addresses.",
+                  "The same evening the release check installed the three bundles from GitHub on Windows and on macOS as well; the point on the script, below, has that run.",
+                  "Not tried against GitHub: an update, since there is one release."):
         assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
     for words in ("- **Until 2026-12-13 no release was published, and the repository had no tag.** Release 0.7.0 is published since that day.",
                   "- **A bundle installs by its name from a release, and the first one, 0.7.0, is published since 2026-12-13.**"):
@@ -1330,6 +1346,98 @@ def test_AC_018_the_release_check_holds_a_file_as_these_tests_do_cr_lf_in_a_work
     assert check.not_the_kits(project, kit, pairs) == [".specify/workflows/flow/left-behind.tmp: no file of the kit's", ".specify/extensions/part/file.yml: not installed"]
 
 
+# ── REL-24: a line that GitHub refuses for its limit runs once more ────────────────────
+
+REFUSED = "GitHub refused the first try for its limit on requests without a sign-in"
+
+
+@needs_the_stand_in
+def test_AC_022_a_line_refused_for_githubs_limit_runs_once_more_in_the_same_project_and_no_third_time(host, certificate, workshop, tmp_path):
+    version = published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    file = f"extension-agentic-team-{version}.zip"   # the Lite bundle's second extension, as in the Windows job of 2026-12-13: the core one is fetched by then
+    address = f"{host.REPOSITORY}/releases/download/v{version}/{file}"
+    line = "specify bundle install agentic-lite"
+    beside, its_line = f"extension-agentic-mcp-{version}.zip", "specify extension add agentic-mcp"   # what the guide adds by name beside a bundle
+    try:
+        # Each refused once: the same line runs once more, in the same project, and installs. The bundle's line, and the extension's.
+        host.refuse.update({file: 1, beside: 1})
+        asked_before = len(host.asked)
+        done = run([sys.executable, CHECK, "--repository", host.base, "--profile", "lite"], tmp_path, env)
+        assert done.returncode == 0, said(done)
+        told = of_profile(done.stdout, "lite")
+        for ran_twice in (line, its_line):
+            assert f"  ok   {ran_twice}\n       at the second try: {REFUSED}\n" in told, told
+        assert "FAIL" not in done.stdout and "  ok   7 parts, file for file the kit's\n" in told and "  ok   no part is left\n" in told, told
+        assert "  ok   agentic-mcp, file for file the kit's\n" in told, told
+        assert f"\n{REFUSED}, and the line ran once more:\n  lite: {line}\n  lite: {its_line}\n" in done.stdout, done.stdout[-800:]
+        assert f"Release {version} installs by name from {host.base}" in done.stdout
+        asked = host.asked[asked_before:]
+        assert asked.count(address) == 2 and host.refuse[file] == 0, "refused at the first try, given at the second"
+        assert asked.count(f"{host.REPOSITORY}/releases/download/v{version}/{beside}") == 2 and host.refuse[beside] == 0, "the extension's file too"
+
+        # Refused every time: two tries and no third, and the line has failed.
+        host.refuse[file], asked_before = 9, len(host.asked)
+        done = run([sys.executable, CHECK, "--repository", host.base, "--profile", "lite"], tmp_path, env)
+        assert done.returncode == 1, said(done)
+        told = of_profile(done.stdout, "lite")
+        failed = f"{line}: {REFUSED}, which says nothing of the release, and the second try: exit 1: "
+        assert f"  FAIL {line}\n       {failed}" in told, told
+        assert "file for file" not in told and "no part is left" not in told, "nothing was installed, so the profile's other steps did not run"
+        assert f"\n{REFUSED}, and the line ran once more:\n  lite: {line}\n" in done.stdout
+        assert f"\n1 not as it should be:\n  lite: {failed}" in done.stdout, done.stdout[-1200:]
+        assert host.asked[asked_before:].count(address) == 2 and host.refuse[file] == 7, "two tries, and no third"
+    finally:
+        host.refuse.clear()
+
+
+def test_AC_023_only_githubs_refusal_for_its_limit_gets_a_second_try_however_the_console_broke_its_words(monkeypatch):
+    spec = importlib.util.spec_from_file_location("check_release", CHECK)
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+
+    def ended(code: int, out: str = "", err: str = ""):
+        return subprocess.CompletedProcess(["specify"], code, out, err)
+
+    # As Spec Kit 1.5.0 said it at 200 columns on 2026-12-13, the refusal imitated: the words are on two lines.
+    as_it_came = ("Error: Failed to install bundle 'agentic-standard': Failed to download extension from "
+                  "https://api.github.com/repos/imatiqul/agentic-spec-kit/releases/assets/872858829: HTTP Error 403: rate limit \nexceeded. No changes were recorded.\n")
+    for done in (ended(1, as_it_came), ended(1, "Downloading...\n", as_it_came), ended(2, "HTTP Error 403: rate limit exceeded"),
+                 ended(1, "HTTP Error 403: rate\n   limit\r\n exceeded."), ended(1, "HTTP Error 403: rate lim\nit exceeded")):   # a narrow console breaks a word too
+        assert check.refused_for_the_limit(done), (done.stdout, done.stderr)
+    for done in (ended(0, as_it_came), ended(0, "", as_it_came), ended(1), ended(1, "HTTP Error 403: Forbidden"), ended(1, "HTTP Error 404: Not Found"),
+                 ended(1, "rate limit"), ended(1, "the limit was exceeded")):
+        assert not check.refused_for_the_limit(done), (done.returncode, done.stdout, done.stderr)
+
+    line = (["specify", "bundle", "install", "agentic-lite"], "a project")
+
+    def tried(*results):
+        """What `fetch` gives when the line ends as `results` say, try after try; and each run of the line."""
+        left, ran = list(results), []
+
+        def run_in_its_place(words, cwd):
+            ran.append((list(words), cwd))
+            return left.pop(0)
+
+        monkeypatch.setattr(check, "run", run_in_its_place)
+        return check.fetch(*line), ran
+
+    passed, refused, refused_again, otherwise = ended(0, "installed"), ended(1, as_it_came), ended(1, "", as_it_came), ended(1, "HTTP Error 404: Not Found")
+    (done, first), ran = tried(refused, passed, passed)
+    assert done is passed and first is refused and ran == [line, line], "refused, then run once more: the second try's result, and the first try's beside it"
+    (done, first), ran = tried(refused, refused_again, passed)
+    assert done is refused_again and first is refused and ran == [line, line], "refused twice: no third try"
+    (done, first), ran = tried(otherwise, passed)
+    assert done is otherwise and first is None and ran == [line], "a failure in other words gets no second try"
+    (done, first), ran = tried(passed, passed)
+    assert done is passed and first is None and ran == [line], "a line that passed ran once"
+
+    # What the script says of the second try: that it passed, or what it gave, whatever the first try had said.
+    assert check.after_a_refusal("specify x", passed) == (True, "specify x", [f"at the second try: {REFUSED}"])
+    assert check.after_a_refusal("specify x", otherwise) == (
+        False, "specify x", [f"specify x: {REFUSED}, which says nothing of the release, and the second try: exit 1: HTTP Error 404: Not Found"])
+
+
 # ── REL-22: the workflow that runs it on each system ────────────────────────────────
 
 def test_AC_019_the_release_check_workflow_reads_only_and_runs_the_script_on_three_systems_with_two_spec_kits():
@@ -1376,13 +1484,14 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
 
     limits = flat(read("docs/limits.md"))
     by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
-    for words in ("- **A script tries a published release where it is published. A workflow runs it on three systems, and had not run on 2026-12-13** (REL-21, REL-22).",
+    for words in ("- **A script tries a published release where it is published, and a workflow runs it on three systems. Its first run, on 2026-12-13, passed in four jobs "
+                  "of six; in the other two, GitHub's limit refused one install** (REL-21, REL-22, REL-24).",
                   "runs the install guide's five catalog lines as they are written, installs the bundle by its name, holds every installed file to the kit's",
                   "On 2026-12-13 it ran against release 0.7.0 on GitHub, on Linux, with Spec Kit 1.5.0 and with 1.4.3, and ended with 0 both times.",
                   "`.github/workflows/release-check.yml` runs it on Linux, Windows and macOS, each with both of those Spec Kit releases, "
                   "when a release is published and when a person starts it for a tag.",
-                  "On 2026-12-13, when this was written, that workflow had not run, so nothing had been installed from GitHub on Windows or on macOS; "
-                  "its page on GitHub has the runs since.",
+                  "On 2026-12-13, when this was written, no run of the workflow had the script's second try yet, so Windows with Spec Kit 1.4.3 and Linux with 1.5.0 "
+                  "had still to pass; its page on GitHub has the runs since.",
                   "The kit's tests run the script against the stand-in.",
                   "- **The kit can be taken out of a project again, and that was tried on new projects alone** (`docs/remove.md`, REL-19, REL-20).",
                   "After an install by name one command removes a bundle's parts, and five more take the catalogs out of the project's lists; "
@@ -1399,8 +1508,8 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
 
     remove = flat(read(REMOVE))
     for words in ("- **On Linux, on 2026-12-13, with Spec Kit 1.5.0 and 1.4.3.**", "Each time no file of the new project was changed or gone",
-                  "The kit's pipeline runs those tests on Linux, Windows and macOS. On 2026-12-13, when this was written, they had run on Linux alone, "
-                  "and the pipeline's page on GitHub has the runs since.",
+                  "The kit's pipeline runs those tests on Linux, Windows and macOS. They first ran on Windows and on macOS on 2026-12-13, in the run of pull request 21, "
+                  "and passed; in that run `install.ps1` set up the Regulated profile with the HIPAA pack for the first time. The pipeline's page on GitHub has the runs since.",
                   "- **Not tried.** A project that has worked specs through the kit", "A project with catalogs of its own beside the kit's.",
                   "`specify bundle remove` ends with 1 and says that the bundle is not installed",
                   "The number is 0 where the kit's catalog is the only one the project added.",
@@ -1416,7 +1525,8 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
                   "and `check_release.py`, which tries a published release where it is published: each bundle installed by its name, held to the kit's files and removed again. |",
                   "| `.github/workflows/release-check.yml` | Runs `scripts/check_release.py` on Linux, Windows and macOS, each with the oldest Spec Kit the kit supports "
                   "and the newest it was tested with, when a release is published and when a person starts it for a tag",
-                  "It can only read. On 2026-12-13, when this was written, it had not run; its page on GitHub has the runs since. |",
+                  "It can only read. It first ran on 2026-12-13, for release 0.7.0: four of its six jobs passed, and in the other two GitHub's limit on requests without "
+                  "a sign-in refused one install; the script now runs such a line once more (`docs/limits.md`). Its page on GitHub has the runs since. |",
                   "| `docs/release-notes.md` | What each slice contains, and each change since. Release 0.7.0 is published since 2026-12-13. |"):
         assert words in readme, f"README.md does not say: {words}"
     assert "nothing has been released" not in readme
@@ -1431,7 +1541,76 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
     check = head(RELEASE_CHECK, "\nname: release check\n")
     for words in ("It runs when a release is published, and when a person starts it and names the tag of the newest release.",
                   "The checkouts do not keep the workflow's token and no other step is given it",
-                  "On 2026-12-13, when this was written, this workflow had not run; its page on GitHub has the runs since.",
-                  "The script ran that day against release 0.7.0 on GitHub, on Linux, with both Spec Kit releases below."):
+                  "It first ran on 2026-12-13, for v0.7.0: four of its six jobs passed, and in the other two GitHub refused one install for its limit on requests "
+                  "without a sign-in, 60 an hour for one address.",
+                  "The script now runs such a line once more (REL-24): Spec Kit then takes each file from its own address. Its page on GitHub has the runs since."):
         assert words in check, f"the head of release-check.yml does not say: {words}"
 
+
+
+# ── REL-25, REL-26: what to do at GitHub's limit, and the release check's first run ───
+
+def test_AC_024_the_documents_say_what_to_do_at_githubs_limit_and_what_the_first_run_showed():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    guide = flat(re.search(r"^### Install by name\n(.*?)(?=^#{2,3} )", read("docs/install.md"), re.S | re.M).group(1))
+    point = next((part for part in guide.split(" - **") if part.startswith("When a line stops with `rate limit exceeded`, run it again.**")), "")
+    assert point, "docs/install.md, on installing by name, has no point that starts with what to do when a line stops at GitHub's limit"
+    for words in ("Nothing was installed; after a bundle's line Spec Kit says so: `No changes were recorded`.",
+                  "Spec Kit asks GitHub's API twice, first for the release and then for the file",
+                  "Without a sign-in GitHub answers 60 such requests an hour for one address",
+                  "a bundle takes 14 (Lite), 22 (Standard) or 24 (Regulated)",
+                  "Refused at the first request of a pair, Spec Kit takes the file from its own address and goes on. Refused at the second, the line ends with "
+                  "`HTTP Error 403: rate limit exceeded`.",
+                  "Run again right away, it finds every first request refused, takes each file from its own address, and installs.",
+                  "On 2026-12-13 two jobs of the kit's release check stopped that way, at one bundle each.",
+                  "With the refusal imitated on Linux at the same requests, the same line run again installed every part, file for file, with Spec Kit 1.5.0 and with 1.4.3.",
+                  "a token that it finds in `GH_TOKEN` or `GITHUB_TOKEN`", "the kit has not tried that."):
+        assert words in point, f"docs/install.md, in that point, does not say: {words}"
+    assert ("The same evening the kit's release check ran for the first time and installed the three bundles from GitHub on macOS, with Spec Kit 1.5.0 and with 1.4.3, "
+            "on Windows with 1.5.0 and on Linux with 1.4.3: the first installs from GitHub on Windows and on macOS. In its other two jobs one install stopped at "
+            "GitHub's limit, as the point above on `rate limit exceeded` says.") in guide, "docs/install.md does not say what the release check's first run showed"
+
+    # The numbers the guide gives are the kit's: two requests for each archive and each workflow that a bundle brings, and for the bundle's own archive.
+    for profile, requests in (("lite", 14), ("standard", 22), ("regulated", 24)):
+        provides = load(ROOT / "bundles" / profile / "bundle.yml")["provides"]
+        assert 2 * (1 + sum(len(provides.get(kind, [])) for kind in ("extensions", "presets", "workflows"))) == requests, profile
+
+    limits = flat(read("docs/limits.md"))
+    by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
+    for words in ("The owner started it for `v0.7.0` that day at 17:39 UTC (run 49141794114).",
+                  "On macOS with both Spec Kit releases, on Windows with 1.5.0 and on Linux with 1.4.3, every bundle installed by name from GitHub, file for file what the "
+                  "kit has at the tag, and was removed again: the first installs from GitHub on Windows and on macOS, on GitHub's runners.",
+                  "On Linux with 1.5.0 the Standard bundle's install stopped, and on Windows with 1.4.3 the Regulated bundle's, each at one file with "
+                  "`HTTP Error 403: rate limit exceeded`; the other bundles passed in both jobs.",
+                  "The script now runs such a line once more, at once, and says that it did; a line that fails at the second try too has failed.",
+                  "In one of them the stand-in refuses a file as GitHub did.",
+                  "- **An install by name can stop at GitHub's limit on requests without a sign-in, and the same line run again then installs** (REL-24, REL-25).",
+                  "Spec Kit 1.4.3 and 1.5.0 ask GitHub's API twice: for the release, and then for the file.",
+                  "Without a sign-in GitHub answers 60 such requests an hour for one address, and a bundle takes 14, 22 or 24.",
+                  "refused at the second, it ends the line with `HTTP Error 403: rate limit exceeded` and leaves no part in the project",
+                  "So a line stops where the last request that GitHub answers is the first of a pair, and the same line, run again, installs",
+                  "tried on Linux on 2026-12-13 with the refusal imitated at the requests of the two jobs, with both Spec Kit releases",
+                  "Not seen: a line that GitHub itself refused, run again in the same project; an update refused that way; and the answer 429",
+                  "A token in `GH_TOKEN` or `GITHUB_TOKEN`, which Spec Kit sends to GitHub, was not tried.",
+                  "It is upstream's to change: Spec Kit could take the file's own address when the API refuses the file, as it does when the API refuses the release.",
+                  "On 2026-12-13, when this was written, nobody had told upstream.",
+                  "The kit's pipeline first ran those tests on Windows and on macOS that day, in the run of pull request 21, and they passed."):
+        assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
+    assert ("Since 2026-12-13 the tests also run `install.ps1` with the Regulated profile and the HIPAA pack, where they take the kit out of a project again, and that "
+            "passed on GitHub's Windows runner the same day, in the run of pull request 21. It has not been run with the Standard profile.") in limits
+
+    readme, whole_guide = flat(read("README.md")), flat(read("docs/install.md"))
+    assert ("the PowerShell one first ran there on 2026-11-26, with the Lite profile, and since 2026-12-13 a test runs it with the Regulated profile and the HIPAA pack "
+            "as well.") in readme, "README.md does not say what the PowerShell install script has run with"
+    assert ("The PowerShell script first ran on 2026-11-26, on a Windows runner in the kit's own pipeline, with the Lite profile. Since 2026-12-13 a test also runs it "
+            "there with `regulated` and `-Pack hipaa`, and that passed the same day; with `standard` it has never been run.") in whole_guide
+
+    # What the first run and the run of pull request 21 put out of date: no document says it of today.
+    head = flat(" ".join(line.lstrip("# ") for line in RELEASE_CHECK.read_text(encoding="utf-8").split("\nname: release check\n")[0].splitlines()))
+    for rel, text in (("docs/limits.md", limits), ("docs/install.md", whole_guide), ("README.md", readme), (REMOVE, flat(read(REMOVE))), ("the head of release-check.yml", head)):
+        for gone in ("workflow had not run", "it had not run; its page", "had not run on 2026-12-13", "they had run on Linux alone",
+                     "Not tried against GitHub that day: any of it on Windows or macOS", "fetched the files was not looked at",
+                     "only with the Lite profile", "has never been run with another profile"):
+            assert gone not in text, f"{rel} still says: {gone}"

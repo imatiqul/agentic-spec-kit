@@ -6,8 +6,9 @@
 # the bundle by its name, every installed file held to the tag's, the installed kit's version and init, and the removal.
 # The jobs can read this repository and nothing else: no secret and no write permission. The checkouts do not keep the
 # workflow's token and no other step is given it, so Spec Kit asks GitHub as a person who is not signed in does.
-# On 2026-12-13, when this was written, this workflow had not run; its page on GitHub has the runs since. The script
-# ran that day against release 0.7.0 on GitHub, on Linux, with both Spec Kit releases below.
+# It first ran on 2026-12-13, for v0.7.0: four of its six jobs passed, and in the other two GitHub refused one install
+# for its limit on requests without a sign-in, 60 an hour for one address. The script now runs such a line once more
+# (REL-24): Spec Kit then takes each file from its own address. Its page on GitHub has the runs since.
 name: release check
 on:
   release:

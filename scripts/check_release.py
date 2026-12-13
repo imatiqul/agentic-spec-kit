@@ -15,6 +15,12 @@ It needs Spec Kit (`specify`) on the PATH, and PyYAML. It ends with 0 when every
 when something was not, and with 2 when it could not start: no Spec Kit, or the newest release there is not this
 kit's version. `.github/workflows/release-check.yml` runs it on Linux, Windows and macOS when a release is
 published (docs/design/release-by-name.md, REL-21 and REL-22).
+
+A line that GitHub refuses for its limit on requests without a sign-in runs once more, at once (REL-24). For a file
+of a release Spec Kit asks GitHub's API twice, and GitHub answers 60 such requests an hour for one address. Refused
+at the first of the two, Spec Kit takes the file from its own address; refused at the second, it stops. Right after
+that refusal every first request is refused, so the same line then installs. The script says under the line that it
+ran twice, and again at its end. A line that fails at the second try too has failed.
 """
 import argparse
 import json
@@ -34,15 +40,36 @@ GITHUB = "https://github.com/imatiqul/agentic-spec-kit"
 PROFILES = ("lite", "standard", "regulated")
 PACKS = {"regulated": "hipaa"}   # the pack that the Regulated bundle brings, as `init` is told of it
 WINDOWS = os.name == "nt"
+LIMIT = "rate limit exceeded"   # GitHub's words when it has answered an address as often as it does in an hour without a sign-in
+REFUSED = "GitHub refused the first try for its limit on requests without a sign-in"
 
 
 def run(words, cwd):
     return subprocess.run([str(word) for word in words], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
+def refused_for_the_limit(done) -> bool:
+    """Whether a line ended with GitHub's refusal for its limit on requests, wherever Spec Kit's console broke the words."""
+    return done.returncode != 0 and LIMIT.replace(" ", "") in "".join(((done.stdout or "") + (done.stderr or "")).split())
+
+
+def fetch(words, cwd) -> tuple:
+    """Run a line that fetches from the release. When GitHub refuses it for its limit, run it once more, and no more:
+    the line's result, and the refused first try's where there was one (REL-24)."""
+    done = run(words, cwd)
+    return (run(words, cwd), done) if refused_for_the_limit(done) else (done, None)
+
+
 def said(done) -> str:
     lines = (done.stdout or "").strip().splitlines()[-6:] + (done.stderr or "").strip().splitlines()[-6:]
     return f"exit {done.returncode}: " + " | ".join(line.strip()[:200] for line in lines if line.strip())
+
+
+def after_a_refusal(what: str, done) -> tuple:
+    """How to say the second try of a line that GitHub refused once: whether it passed, the line, and what stands under it."""
+    if done.returncode == 0:
+        return True, what, [f"at the second try: {REFUSED}"]
+    return False, what, [f"{what}: {REFUSED}, which says nothing of the release, and the second try: {said(done)}"]
 
 
 def kit_version(kit: Path) -> str:
@@ -97,9 +124,9 @@ def newest_there(repository: str) -> dict:
         return {name: str(entry.get("version")) for name, entry in json.load(answer).get("bundles", {}).items()}
 
 
-def try_profile(profile: str, kit: Path, repository: str, work: Path) -> list:
-    """The steps for one profile, each said as it ends; what was not as it should be."""
-    wrong = []
+def try_profile(profile: str, kit: Path, repository: str, work: Path) -> tuple:
+    """The steps for one profile, each said as it ends: what was not as it should be, and the lines that ran twice."""
+    wrong, twice = [], []
 
     def say(good: bool, what: str, more: list) -> bool:
         print(f"  {'ok  ' if good else 'FAIL'} {what}" + "".join(f"\n       {line}" for line in more[:20]), flush=True)
@@ -114,17 +141,27 @@ def try_profile(profile: str, kit: Path, repository: str, work: Path) -> list:
     folder = work / profile
     folder.mkdir(parents=True)
     if not step("a new Spec Kit project", run(["specify", "init", "shop", "--integration", "claude", "--non-interactive", "--ignore-agent-tools"], folder)):
-        return wrong
+        return wrong, twice
     project = folder / "shop"
+
+    def fetched(words: list) -> bool:
+        """A step that fetches from the release: run once more when GitHub refused it for its limit, and said so (REL-24)."""
+        what = " ".join(words)
+        done, refused = fetch(words, project)
+        if refused is None:
+            return step(what, done)
+        twice.append(f"{profile}: {what}")
+        return say(*after_a_refusal(what, done))
+
     lines = guide_lines(kit)
     catalogs = [line for line in lines if "catalog" in line and "add" in line]
     if not say(len(catalogs) == 5, "the install guide gives five catalog lines", [] if len(catalogs) == 5 else [f"the install guide gives {len(catalogs)} catalog lines"]):
-        return wrong
+        return wrong, twice
     for line in catalogs:
         if not step("specify " + " ".join(line[1:line.index("add") + 1]), run([word.replace(GITHUB, repository) for word in line], project)):
-            return wrong
-    if not step(f"specify bundle install agentic-{profile}", run(["specify", "bundle", "install", f"agentic-{profile}"], project)):
-        return wrong
+            return wrong, twice
+    if not fetched(["specify", "bundle", "install", f"agentic-{profile}"]):
+        return wrong, twice
     pairs = parts_of(kit, profile)
     differ = not_the_kits(project, kit, pairs)
     say(not differ, f"{len(pairs)} parts, file for file the kit's", differ)
@@ -139,7 +176,7 @@ def try_profile(profile: str, kit: Path, repository: str, work: Path) -> list:
     if profile == "lite":   # what the guide adds by name beside a bundle, and no bundle brings: the MCP server
         for name in [line[3] for line in lines if line[:3] == ["specify", "extension", "add"] and len(line) == 4]:
             beside = [(f".specify/extensions/{name}", f"extensions/{name}", False)]
-            if step(f"specify extension add {name}", run(["specify", "extension", "add", name], project)):
+            if fetched(["specify", "extension", "add", name]):
                 differ = not_the_kits(project, kit, beside)
                 say(not differ, f"{name}, file for file the kit's", differ)
                 step(f"specify extension remove {name} --force", run(["specify", "extension", "remove", name, "--force"], project))
@@ -148,7 +185,7 @@ def try_profile(profile: str, kit: Path, repository: str, work: Path) -> list:
     if step(f"specify bundle remove agentic-{profile}", run(["specify", "bundle", "remove", f"agentic-{profile}"], project)):
         left = [f"left after the removal: {installed}" for installed, _, _ in pairs if (project / installed).exists()]
         say(not left, "no part is left", left)
-    return wrong
+    return wrong, twice
 
 
 def main() -> int:
@@ -178,14 +215,17 @@ def main() -> int:
         return 2
 
     work = given.keep or Path(tempfile.mkdtemp(prefix="agentic-release-"))
-    wrong = []
+    wrong, twice = [], []
     try:
         for profile in profiles:
             print(f"{profile}:", flush=True)
-            wrong += try_profile(profile, kit, repository, work)
+            found, again = try_profile(profile, kit, repository, work)
+            wrong, twice = wrong + found, twice + again
     finally:
         if not given.keep:
             shutil.rmtree(work, ignore_errors=True)
+    if twice:
+        print(f"\n{REFUSED}, and the line ran once more:" + "".join(f"\n  {line}" for line in twice))
     if wrong:
         print(f"\n{len(wrong)} not as it should be:" + "".join(f"\n  {line}" for line in wrong))
         return 1
