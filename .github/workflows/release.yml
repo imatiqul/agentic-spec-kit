@@ -13,8 +13,10 @@
 # credential. A person looks at the draft and publishes it; nothing here does. Until it is published, the addresses
 # the catalogs name give nothing.
 #
-# The actions are the ones tests.yml uses, at the same commits. Run again for the same tag, the last step fails,
-# because the release is there: remove the draft first. As of 2026-12-07 this workflow has not run.
+# The actions are the ones tests.yml uses, at the same commits. Run again for the same tag while its draft is still
+# there, the workflow makes a second draft beside the first: that happened on 2026-12-13, when the tag was moved.
+# Remove the first draft before the tag is pushed again. The workflow first ran that day, twice, for the tag v0.7.0,
+# and passed both times; docs/design/release-by-name.md, "Recorded on 2026-12-13", has the runs.
 name: release
 on:
   push:

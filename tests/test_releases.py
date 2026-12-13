@@ -216,7 +216,8 @@ def test_AC_005_the_documents_say_how_to_install_with_no_clone_how_to_update_and
         assert words in upgrade, words
 
     # What is not there, as it stands since REL-13 (docs/design/release-by-name.md): a bundle now installs by its
-    # name from a release, and no release is published. Until then the second sentence was "No bundle installs by its name".
+    # name from a release. Until then the second sentence was "No bundle installs by its name". Since 2026-12-13 a release
+    # is published, and the limits say since when (REL-18).
     limits = read("docs/limits.md")
-    for words in ("The repository has no tag", "no release is published"):
+    for words in ("Until 2026-12-13 no release was published, and the repository had no tag", "Release 0.7.0 is published since that day"):
         assert words in limits, words
