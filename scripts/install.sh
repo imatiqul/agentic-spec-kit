@@ -2,8 +2,9 @@
 # Install agentic-spec-kit into an initialised Spec Kit project.
 # Usage: scripts/install.sh <project-dir> <lite|standard|regulated> [pack]
 # Run it again, with the same profile, to take a newer kit: docs/upgrade.md.
-# It installs what the bundle of the profile lists (bundles/, held to this script by tests/test_releases.py). A bundle
-# cannot be installed by its name: Spec Kit resolves a bundle's parts only through catalogs, and this kit has published none.
+# It installs what the bundle of the profile lists (bundles/, held to this script by tests/test_releases.py). From a
+# published release of the kit the bundle installs by its name instead, with no clone: docs/install.md, "Install by name".
+# docs/remove.md says how the parts are taken out again.
 set -euo pipefail
 kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 project="${1:?project directory}"; profile="${2:?lite, standard or regulated}"; pack="${3:-}"
