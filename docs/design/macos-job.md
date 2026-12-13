@@ -8,7 +8,7 @@
   2. A macOS runner hosted by GitHub stands for "macOS" until a person has run the same on a machine of their own, as it was taken for Windows.
   3. This branch is made from `main` and stands by itself. It can be pushed before or after the branch `fix/re-evaluation-2026-12-07`.
 - **Unverified:** everything here about macOS. No part of this has run there; the job is how that gets found out. Where this was written there is no macOS, and the tests of this change read the workflow file and run nothing of it.
-- **Since then:** the first run, 48001782028, on the push of `068d423` on 2026-12-08. The self-test, the golden tasks and the demo passed there, and of the unit tests 917 passed and one failed. `docs/design/macos-first-run.md` has the run and the fix (MAC-5, MAC-6). AC-004 is met: there was one run on macOS, and it is recorded. The second run, 48066564292 on the push of `c773b1a` the same day, passed. With the change of 2026-12-12 MAC-4 is carried out, as "Changed on 2026-12-12" below sets out (MAC-7, MAC-8): the job is one of `tests.yml`, and the workflow of its own is gone, with MAC-2 and with the tests of AC-001 and AC-002.
+- **Since then:** the first run, 48001782028, on the push of `068d423` on 2026-12-08. The self-test, the golden tasks and the demo passed there, and of the unit tests 917 passed and one failed. `docs/design/macos-first-run.md` has the run and the fix (MAC-5, MAC-6). AC-004 is met: there was one run on macOS, and it is recorded. The second run, 48066564292 on the push of `c773b1a` the same day, passed. With the change of 2026-12-12 MAC-4 is carried out, as "Changed on 2026-12-12" below sets out (MAC-7, MAC-8): the job is one of `tests.yml`, and the workflow of its own is gone, with MAC-2 and with the tests of AC-001 and AC-002. The job's first run there, 49046541208 on pull request 19 on 2026-12-13: of the unit tests 957 passed, one failed and 2 were skipped. "Recorded on 2026-12-13" below has the run and the fix (MAC-9, MAC-10). AC-010 is met: the job ran the tests as `main` has them, and the result is recorded.
 
 ## Why
 
@@ -84,3 +84,48 @@ AC-003 stays. Since WIN-13 its Windows half expects `install.ps1` once under eac
 
 5. The log of job 147478002287 of run 48066564292, read through GitHub's API on 2026-12-08 and again on 2026-12-12.
 6. `.github/workflows/tests.yml` as `main` has it at `5ec4efe`. Pull request 18 does not change it.
+
+## Recorded on 2026-12-13: the first run in `tests.yml`, and one fix
+
+The owner pushed the branch on 2026-12-13 and opened pull request 19. AC-010 asks for the result of the job's first run in `tests.yml` to be recorded, whatever it is.
+
+- **Unverified:** the fix has not run on macOS. On Linux the failure appears when the shell is given an English locale, and is gone with the fix. The next run of the job shows whether the unit tests pass on macOS.
+
+### What the run showed
+
+Run 49046541208, of pull request 19 at `84f4f83`, on 2026-12-13 between 00:36 and 00:49 UTC. The runner was GitHub's `macos-26` image for arm64, version 20261207.0551.1: macOS 26.7.3, Python 3.12.10, git 2.56.1, bash 3.2.57, Spec Kit 1.4.3 and pytest 9.2.0.
+
+| Step | Result |
+|---|---|
+| Unit tests, with the newcomer's walk through `install.sh` | 957 passed, 1 failed, 2 skipped, in 11 minutes 27 seconds |
+| Self-test | passed: 109 fixtures, each as expected |
+| Golden tasks | passed |
+| Demo | passed |
+
+- **Of the 42 tests that had never run on macOS, 41 passed.** The tests that install by name are among them: the Lite bundle, file for file what the install script installs, with the newcomer's walk in that project; the Standard and Regulated bundles and the MCP extension; the update to a newer release; and a changed file of each kind refused. `openssl` made the stand-in's certificate there, and none of those tests was skipped.
+- **The two skips** are the tests that need a clone of the healthcare repository, as on every system.
+- **The one failure** is `test_AC_007_run_here_the_steps_stop_where_they_should_and_else_call_for_one_draft_with_every_file` in `tests/test_release_by_name.py`, at its last line. The rehearsal runs the release workflow's last step, which hands `dist/*` to `gh`. The stand-in for `gh` was called once, with all 25 files of the release, each once. The test compared that list with the files as Python sorts them, `SHA256SUMS` first. The shell on the macOS runner listed `SHA256SUMS` after `presets.json`. A shell lists the files that a pattern matches in the order of the system's locale, and where the locale takes no notice of case, a name in capitals stands among the others. On Linux, with the shell given an English locale, the same test fails at the same line with the same first difference; with the fix it passes there.
+
+The release workflow runs on GitHub's Linux runner, and `gh` takes the files in any order. Nothing of the kit or of the workflow is wrong here: the test held more than the workflow is answerable for.
+
+### What changes
+
+| ID | Requirement |
+|---|---|
+| MAC-9 | The rehearsal of the release workflow's steps holds what the workflow is answerable for at its last step: one call of `gh`, with every file of the release, each once, and nothing else. It does not hold the order of the files, which is the shell's and follows the system's locale. |
+| MAC-10 | The run is recorded here with its counts. `docs/limits.md` and `docs/install.md` say what it showed: that the tests that install by name ran on macOS for the first time on 2026-12-13 and passed, with which release of Spec Kit, and what the one failure was. |
+
+- **AC-011** (verifies MAC-9): Given the files `gh` was called with, Then the comparison finds nothing when they are the files of the release as Python sorts them, in the order the macOS runner gave, or reversed. It names what is wrong when one is missing, when one is there twice, when there is one more, and when the files are named without their folder. The rehearsal uses that comparison, and no longer the list as Python sorts it.
+- **AC-012** (verifies MAC-10): Then `docs/limits.md`, in its section on macOS, names the run and its counts, says which tests that install by name passed there, and what the one failure was. Where it says of the release that installs by name that nothing ran on macOS before the change of 2026-12-12, it says that the tests first ran there on 2026-12-13 and passed. `docs/install.md` says the same of installing by name.
+- **AC-013** (verifies MAC-9 and MAC-7): Given the branch pushed again, When GitHub runs the pipeline, Then the unit tests pass on macOS, or the log says what else fails. This criterion is met by a run and not by a test.
+
+### What this does not do
+
+- **It does not change the release workflow.** `gh` is handed `dist/*` as before.
+- **It does not say that the kit works on macOS.** This is one run, on one runner image, with one release of Spec Kit; one test failed in it, and the fix has not run there.
+
+### Sources
+
+7. The log of job 150865203811 of run 49046541208, read through GitHub's API on 2026-12-13 at 00:50 UTC.
+8. `tests/test_release_by_name.py` and `.github/workflows/release.yml` as `84f4f83` has them.
+9. A locale `en_US.UTF-8`, made on Linux with `localedef` for the trial on 2026-12-13: with it bash lists `SHA256SUMS` after `presets.json`, as the macOS runner did.
