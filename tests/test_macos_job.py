@@ -1,9 +1,10 @@
-"""macOS in the kit's pipeline (MAC-3, MAC-4, MAC-7 and MAC-8, docs/design/macos-job.md).
+"""macOS in the kit's pipeline (MAC-3, MAC-4 and MAC-7 to MAC-10, docs/design/macos-job.md).
 
 Each test is named after the acceptance criterion it proves. They read the pipeline file and the documents. Nothing of
 the pipeline is run here, and the tests say nothing of macOS unless the pipeline's macOS job runs them there. AC-004,
-AC-006 and AC-010 are met by runs on GitHub and not by tests. AC-001 and AC-002 held the workflow of its own, which
-went with the change of 2026-12-12; AC-007 and AC-008 take their place.
+AC-006, AC-010 and AC-013 are met by runs on GitHub and not by tests. AC-001 and AC-002 held the workflow of its own,
+which went with the change of 2026-12-12; AC-007 and AC-008 take their place. AC-011 holds the comparison that the
+rehearsal of the release workflow uses since the job's first run in tests.yml, on 2026-12-13.
 Run: python -m pytest tests/test_macos_job.py -q
 """
 import sys
@@ -88,7 +89,7 @@ def test_AC_009_the_documents_say_what_ran_on_macos_and_what_did_not():
     assert MACOS_SECTION in lines, "docs/limits.md has no section on macOS"
     after = lines[lines.index(MACOS_SECTION) + 1:]
     section = " ".join(" ".join(after[:next(n for n, line in enumerate(after) if line.startswith("## "))]).split())
-    for words in ("48001782028", "48066564292", "`macos-26`", "arm64", "bash 3.2.57", "Spec Kit 1.4.3",
+    for words in ("48001782028", "48066564292", "`macos-26`", "arm64", "bash 3.2.57 and Spec Kit 1.4.3. The self-test passed on 109 fixtures",
                   "Of the unit tests 917 passed and one failed", "918 unit tests passed and 2 were skipped",
                   "Since the change of 2026-12-12 the job is one of the pipeline's, in `tests.yml`",
                   "The tests added since had not run on macOS on 2026-12-12, when this was written",
@@ -108,6 +109,56 @@ def test_AC_009_the_documents_say_what_ran_on_macos_and_what_did_not():
     assert "None of it has run on macOS." not in guide, "docs/install.md still says, with no date, that nothing of the release ran on macOS"
     assert "Nothing of it ran on macOS." not in limits, "docs/limits.md still says, with no date, that nothing of the release ran on macOS"
     assert "Nothing of it ran on macOS before the pipeline got its macOS job, with the change of 2026-12-12" in limits
+
+
+# ── MAC-9: the rehearsal of the release workflow holds the files of the call, not their order ───
+
+def test_AC_011_the_rehearsal_of_the_release_holds_the_files_of_the_call_and_not_their_order():
+    import test_release_by_name as release
+
+    version = release.kit_version()
+    files = [f"dist/{name}" for name in release.release_files(version)]
+    assert len(files) == 25 and files[0] == "dist/SHA256SUMS", "as Python sorts them, and as the shell lists them on GitHub's Linux runner"
+    as_on_macos = sorted(files, key=str.lower)   # where the locale takes no notice of case: run 49046541208, 2026-12-13
+    assert as_on_macos != files and as_on_macos.index("dist/SHA256SUMS") == as_on_macos.index("dist/presets.json") + 1
+    for order in (files, as_on_macos, files[::-1]):
+        assert release.not_the_release(order, version) == [], order[:2]
+
+    assert release.not_the_release(files[1:], version) == ["missing: dist/SHA256SUMS"]
+    assert release.not_the_release([*files, "dist/notes.txt"], version) == ["not a file of the release: dist/notes.txt"]
+    assert release.not_the_release([*as_on_macos, files[0]], version) == ["2 times: dist/SHA256SUMS"]
+    assert release.not_the_release([name.removeprefix("dist/") for name in files], version)[0] == "missing: dist/SHA256SUMS", "the files of dist/, by that path"
+    nothing = release.not_the_release([], version)
+    assert len(nothing) == 25 and all(line.startswith("missing: dist/") for line in nothing)
+
+    # The rehearsal itself uses that comparison on the words `gh` was called with, and no longer the list as Python sorts it.
+    rehearsal = (ROOT / "tests" / "test_release_by_name.py").read_text(encoding="utf-8")
+    assert "assert not_the_release(words[9:], version) == []" in rehearsal
+    assert "words[9:] == [" not in rehearsal
+
+
+# ── MAC-10: the documents say what the job's first run in tests.yml showed ──────────────────────
+
+def test_AC_012_the_documents_say_what_the_first_run_in_the_pipeline_showed_on_macos():
+    lines = (ROOT / "docs" / "limits.md").read_text(encoding="utf-8").splitlines()
+    after = lines[lines.index(MACOS_SECTION) + 1:]
+    section = after[:next(n for n, line in enumerate(after) if line.startswith("## "))]
+    points = [line for line in section if line.startswith("- **The job's first run in `tests.yml` was on 2026-12-13.**")]
+    assert len(points) == 1, "docs/limits.md, on macOS, has one point on the job's first run in tests.yml"
+    point = " ".join(points[0].split())
+    for words in ("Run 49046541208, of pull request 19 at `84f4f83`", "on macOS 26.7.3 with Spec Kit 1.4.3", "957 passed, one failed and 2 were skipped",
+                  "The tests that install by name ran on macOS for the first time, and passed",
+                  "the Lite bundle installed by name, file for file what the install script installs", "the newcomer's walk passed in that project",
+                  "the Standard and Regulated bundles and the MCP extension installed by name", "a project moved to a newer release",
+                  "a changed file of each kind was refused", "The one failure was in the rehearsal of the release workflow's steps",
+                  "the test held the order", "It now holds the files (`docs/design/macos-job.md`, MAC-9)", "The release workflow itself runs on Linux"):
+        assert words in point, f"docs/limits.md, on the job's first run in tests.yml, does not say: {words}"
+
+    limits, guide = flat("docs/limits.md"), flat("docs/install.md")
+    assert ("that job runs the same tests, and the pipeline's page on GitHub has its runs. They first ran there on 2026-12-13, and passed "
+            '("Found by the first runs on macOS", below).') in limits, "docs/limits.md, on the release that installs by name, does not say that it ran on macOS"
+    assert ("which runs the same test, and the pipeline's page on GitHub has its runs. On 2026-12-13 the installs by name ran there for the first time, "
+            "in the run of pull request 19, and passed, with Spec Kit 1.4.3.") in guide, "docs/install.md does not say that installing by name ran on macOS"
 
 
 # ── MAC-3: the walk takes install.ps1 on Windows only ───────────────────────────────
