@@ -3,8 +3,9 @@
 Each test is named after the acceptance criterion it proves. AC-001 to AC-004 run the two scripts under `scripts/` and
 read what they write; AC-008 and AC-009 read the documents. AC-007 reads the release workflow and, where bash, git and
 sha256sum are there, runs the scripts of its steps one by one, with a stand-in for `gh` and one for the tests. That is
-a rehearsal: the workflow itself has not run on GitHub, and no release exists. The rehearsal holds the files that `gh`
-is called with and not their order, which is the shell's and follows the system's locale (MAC-9).
+a rehearsal. The workflow itself first ran on GitHub on 2026-12-13, for release 0.7.0 (REL-17); what stops it has run
+in the rehearsal alone. The rehearsal holds the files that `gh` is called with and not their order, which is the
+shell's and follows the system's locale (MAC-9).
 
 AC-005, AC-006 and AC-010 install the kit by name through the real Spec Kit, from a stand-in for GitHub's release host that
 runs inside the test, on 127.0.0.1: the same paths, the same two redirects, files served the same way. Its certificate
@@ -970,6 +971,54 @@ for word in "$@"; do printf '%s\\n' "$word" >> "$CALLED_WITH"; done
     assert not_the_release(words[9:], version) == [], "one call, with every file of the release, each once, and nothing else"
 
 
+# ── REL-18: the documents say that a release is published, and what ran against GitHub ──
+
+def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_against_github():
+    def flat(rel: str) -> str:
+        return " ".join(read(rel).split())
+
+    limits, guide, upgrade, readme, notes = (flat(rel) for rel in ("docs/limits.md", "docs/install.md", "docs/upgrade.md", "README.md", "docs/release-notes.md"))
+    by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
+    for words in ("- **Release 0.7.0 is published since 2026-12-13.**", "the draft that the release job made was published that day at 04:20 UTC, at the owner's word",
+                  "It holds 25 files", "each has the SHA-256 that `SHA256SUMS` lists",
+                  "that list is the one a build of the tagged commit gives. Nothing is signed. It is the one release there is",
+                  "no update from one published release to the next has run against GitHub",
+                  "- **The release job has run twice, on 2026-12-13, and passed both times.**", "Run 49059479847", "run 49061437210 made the draft that was published",
+                  "the 18 tests of the release passed with none skipped", "both jobs built the same 25 files",
+                  "What has not run on GitHub is a step that stops the job", "are held by the rehearsal alone",
+                  "- **Installing by name runs against a stand-in in the pipeline, and ran against GitHub itself on 2026-12-13, on Linux.**",
+                  "the Lite bundle and the MCP extension with Spec Kit 1.5.0 and with 1.4.3, and the Standard and Regulated bundles with 1.5.0. Each installed",
+                  "Each installed, file for file what the kit has at the tag", "Which of Spec Kit's two ways fetched the files was not looked at",
+                  "Not tried against GitHub: any of it on Windows or macOS, where the pipeline runs it against the stand-in; and an update, since there is one release."):
+        assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
+    for words in ("- **Until 2026-12-13 no release was published, and the repository had no tag.** Release 0.7.0 is published since that day.",
+                  "- **A bundle installs by its name from a release, and the first one, 0.7.0, is published since 2026-12-13.**"):
+        assert words in limits, f"docs/limits.md does not say: {words}"
+
+    assert ("Until 2026-12-13 none of it had run against GitHub, since no release was published. That day release 0.7.0 was, and the lines above installed the Lite "
+            "bundle and the MCP extension, with Spec Kit 1.5.0 and with 1.4.3, and the Standard and Regulated bundles, with 1.5.0, from GitHub itself, on Linux: file "
+            "for file what the kit has at the tag.") in guide, "docs/install.md does not say what ran against GitHub"
+    assert ("Release 0.7.0 is published since 2026-12-13. It is the one release there is, so no update from one published release to the next has run "
+            "against GitHub.") in upgrade, "docs/upgrade.md does not say that a release is published"
+    assert ("Until 2026-12-13 no release was published, so the first way is the one that had been used; release 0.7.0 is published since that day") in upgrade, \
+        "docs/upgrade.md, at its head, does not say that a release is published"
+    assert "release 0.7.0 is published since 2026-12-13. |" in readme and "The workflow first ran on 2026-12-13, twice, for release 0.7.0, and passed both times. |" in readme
+    assert '(`docs/install.md`, "Install by name"); release 0.7.0 is published since 2026-12-13.' in notes
+
+    head = " ".join(line.lstrip("# ") for line in RELEASE.read_text(encoding="utf-8").split("\nname: release\n")[0].splitlines())
+    for words in ("Run again for the same tag while its draft is still there, the workflow makes a second draft beside the first",
+                  "Remove the first draft before the tag is pushed again", "The workflow first ran that day, twice, for the tag v0.7.0, and passed both times"):
+        assert words in head, f"the head of release.yml does not say: {words}"
+
+    # What was true until the release: no document says it of today.
+    for rel, text in (("docs/limits.md", limits), ("docs/install.md", guide), ("docs/upgrade.md", upgrade), ("README.md", readme), ("the head of release.yml", head)):
+        for gone in ("no release is published", "No release is published", "No release exists", "none is published", "The release job has not run",
+                     "No part of it has run on GitHub", "the workflow has not run", "this workflow has not run", "the last step fails",
+                     "ran against a stand-in, not against GitHub", "None of it has run against GitHub"):
+            assert gone not in text, f"{rel} still says: {gone}"
+    assert "as of 2026-12-07 no release is published" not in notes.split("## Installing")[1], "the release notes' paragraph on installing still says that no release is published"
+
+
 # ── REL-13, REL-14: the documents ───────────────────────────────────────────────────
 
 def test_AC_008_the_documents_say_how_to_install_and_update_by_name_and_what_has_not_run():
@@ -988,7 +1037,7 @@ def test_AC_008_the_documents_say_how_to_install_and_update_by_name_and_what_has
         assert words in upgrade, words
 
     limits = " ".join(read("docs/limits.md").split())
-    for words in ("no release is published", "The release job has not run", "Every part carries the kit's one version"):
+    for words in ("Release 0.7.0 is published since 2026-12-13", "The release job has run twice", "Every part carries the kit's one version"):
         assert words in limits, words
     for gone in ("No bundle installs by its name", "Each part has a version of its own"):
         assert gone not in limits, gone
