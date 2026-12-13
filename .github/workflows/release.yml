@@ -11,7 +11,7 @@
 # files again, which gives the same bytes, stops unless their list is the one `tested` built, and creates a release
 # for the tag as a DRAFT with the files attached. The token goes to that last step alone, and no checkout keeps a
 # credential. A person looks at the draft and publishes it; nothing here does. Until it is published, the addresses
-# the catalogs name give nothing.
+# the catalogs name give nothing. Once it is, release-check.yml installs it by name from GitHub on three systems.
 #
 # The actions are the ones tests.yml uses, at the same commits. Run again for the same tag while its draft is still
 # there, the workflow makes a second draft beside the first: that happened on 2026-12-13, when the tag was moved.

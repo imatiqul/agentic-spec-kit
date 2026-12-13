@@ -1,0 +1,51 @@
+# Tries a published release where it is published, on the three systems the kit's tests run on
+# (docs/design/release-by-name.md, REL-22). It runs when a release is published, and when a person starts it
+# and names the tag of the newest release.
+# Each job installs Spec Kit, checks the release's tag out beside this file's own commit, and runs
+# scripts/check_release.py: for each profile a new project, the install guide's five catalog lines as they are written,
+# the bundle by its name, every installed file held to the tag's, the installed kit's version and init, and the removal.
+# The jobs can read this repository and nothing else: no secret and no write permission. The checkouts do not keep the
+# workflow's token and no other step is given it, so Spec Kit asks GitHub as a person who is not signed in does.
+# On 2026-12-13, when this was written, this workflow had not run; its page on GitHub has the runs since. The script
+# ran that day against release 0.7.0 on GitHub, on Linux, with both Spec Kit releases below.
+name: release check
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag of the newest release, such as v0.7.0"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  installs:
+    name: ${{ matrix.system }}, Spec Kit ${{ matrix.speckit }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false   # one system's failure says nothing of the others, so each runs to its end
+      matrix:
+        system: [ubuntu-24.04, windows-2025, macos-26]   # the three of tests.yml; a test fails when they differ
+        speckit: ["1.4.3", "1.5.0"]   # the oldest release the kit supports and the newest it was tested with (upstream.py)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}   # the published release's tag, or the one a person named
+          path: at-the-tag
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Spec Kit, and PyYAML, which the script reads the bundles' manifests with
+        shell: bash   # named, so that the line is the same on the three systems
+        env:
+          SPECKIT: ${{ matrix.speckit }}   # passed through the environment, never pasted into the command
+        run: python -m pip install "pyyaml==6.0.3" "specify-cli==$SPECKIT"
+      - name: Install each bundle of the release by its name, hold it to the tag, and remove it again
+        run: python scripts/check_release.py --kit at-the-tag

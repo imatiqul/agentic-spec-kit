@@ -1,6 +1,6 @@
 # Move a project to a newer kit
 
-The kit's code is copied into a project, under `.specify/`. A newer kit reaches the project when the install script of that newer kit is run there again. This page says how, what to look at afterwards, and what has and has not been tried (`docs/design/releases.md`, REL-5).
+The kit's code is copied into a project, under `.specify/`. A newer kit reaches the project when the install script of that newer kit is run there again. This page says how, what to look at afterwards, and what has and has not been tried (`docs/design/releases.md`, REL-5). To take the kit out of a project instead, see `docs/remove.md`.
 
 A project has the kit in one of two ways (`docs/install.md`). Through the install script, from a clone or an archive of a commit: then an update goes from one commit of the kit to another, the steps below are for it, and the project has to write down which commit it has, because no file that the install copies says so. Or by name, from a published release: then an update is one command, in "From a release, by name" below. Until 2026-12-13 no release was published, so the first way is the one that had been used; release 0.7.0 is published since that day (`docs/limits.md`). Since 2026-12-07 every part carries the kit's one version and `agentic.py --version` prints it; two commits between two releases carry the same version.
 

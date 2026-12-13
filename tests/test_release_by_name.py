@@ -22,6 +22,7 @@ Run: python -m pytest tests/test_release_by_name.py -q
 """
 import hashlib
 import http.server
+import importlib.util
 import inspect
 import json
 import os
@@ -527,18 +528,28 @@ def by_name_lines() -> list[list[str]]:
     return [shlex.split(line.split("  #")[0]) for line in section.group(1).splitlines() if line.startswith("specify ")]
 
 
-def a_project_with_the_catalogs(tmp: Path, host: Host, env: dict) -> Path:
-    """A new Spec Kit project that added the five catalogs with the lines the install guide gives, the stand-in in GitHub's place."""
+def a_new_project(tmp: Path, env: dict) -> Path:
+    """A new Spec Kit project, with nothing of the kit in it."""
     tmp.mkdir(parents=True, exist_ok=True)
     done = run(["specify", "init", "shop", "--integration", "claude", "--non-interactive", "--ignore-agent-tools"], tmp, env)
     assert done.returncode == 0, said(done)
+    return tmp / "shop"
+
+
+def add_the_catalogs(project: Path, host: Host, env: dict) -> Path:
+    """The five catalogs added with the lines the install guide gives, the stand-in in GitHub's place."""
     added = [line for line in by_name_lines() if "catalog" in line and "add" in line]
     assert len(added) == 5, added
     for line in added:
         assert sum(1 for word in line if word.startswith(f"{REPOSITORY}/releases/latest/download/")) == 1, line
-        done = run([word.replace(REPOSITORY, host.base) for word in line], tmp / "shop", env)
+        done = run([word.replace(REPOSITORY, host.base) for word in line], project, env)
         assert done.returncode == 0, (line, said(done))
-    return tmp / "shop"
+    return project
+
+
+def a_project_with_the_catalogs(tmp: Path, host: Host, env: dict) -> Path:
+    """A new Spec Kit project that added the five catalogs with the lines the install guide gives, the stand-in in GitHub's place."""
+    return add_the_catalogs(a_new_project(tmp, env), host, env)
 
 
 def is_the_kits_workflow(installed: bytes, kits: bytes, on_windows: bool = os.name == "nt") -> bool:
@@ -989,7 +1000,7 @@ def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_again
                   "- **Installing by name runs against a stand-in in the pipeline, and ran against GitHub itself on 2026-12-13, on Linux.**",
                   "the Lite bundle and the MCP extension with Spec Kit 1.5.0 and with 1.4.3, and the Standard and Regulated bundles with 1.5.0. Each installed",
                   "Each installed, file for file what the kit has at the tag", "Which of Spec Kit's two ways fetched the files was not looked at",
-                  "Not tried against GitHub: any of it on Windows or macOS, where the pipeline runs it against the stand-in; and an update, since there is one release."):
+                  "Not tried against GitHub that day: any of it on Windows or macOS, where the pipeline runs it against the stand-in; and an update, since there is one release."):
         assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
     for words in ("- **Until 2026-12-13 no release was published, and the repository had no tag.** Release 0.7.0 is published since that day.",
                   "- **A bundle installs by its name from a release, and the first one, 0.7.0, is published since 2026-12-13.**"):
@@ -1057,3 +1068,370 @@ def test_AC_009_the_guide_leads_with_the_install_script_and_installing_by_name_f
     script, no_clone, by_name = (guide.index(heading) for heading in ("\n## 1. Install into a Spec Kit project\n", "\n### Install without a clone\n",
                                                                      "\n### Install by name\n"))
     assert script < no_clone < by_name < guide.index("\n## 2. Configure\n")
+
+
+# ── REL-19, REL-20: the kit taken out of a project again ────────────────────────────
+
+REMOVE = "docs/remove.md"
+NO_SIGN_IN = {"GH_TOKEN": "", "GITHUB_TOKEN": ""}
+
+
+def removal_lines(heading: str) -> list[list[str]]:
+    """The `specify` lines that docs/remove.md gives under one of its headings, word for word."""
+    section = re.search(rf"^### {re.escape(heading)}\n(.*?)(?=^#{{2,3}} )", read(REMOVE), re.S | re.M)
+    assert section, f"{REMOVE} has no section named: {heading}"
+    return [shlex.split(line.split("  #")[0]) for line in section.group(1).splitlines() if line.startswith("specify ")]
+
+
+def state_of(project: Path) -> dict[str, str]:
+    """Every file of a project, with the SHA-256 of its bytes."""
+    return {path.relative_to(project).as_posix(): sha256(path) for path in sorted(project.rglob("*")) if path.is_file()}
+
+
+def the_kits_own_commands(project: Path, profile: str, env: dict, pack: str = "") -> None:
+    """`init` and `team init`, as a project runs them after the install: they write what the removal leaves."""
+    for words in (["init", "--profile", profile, "--repository", "owner/name", *(["--pack", pack] if pack else [])],
+                  ["team", "init", "--runtimes", "claude,copilot,sequential"]):
+        done = run([sys.executable, walk.KIT, *words], project, env)
+        assert done.returncode == 0, (words, said(done))
+
+
+def what_the_removal_left(project: Path, was: dict[str, str], env: dict) -> None:
+    """After the lines of docs/remove.md: no part, nothing of the kit in Spec Kit's lists, the project's own files as they
+    were, and outside .specify/ the files the guide names and no other (REL-20)."""
+    for folder in (*(f".specify/extensions/{name}" for name in EXTENSIONS), *(f".specify/presets/{name}" for name in PRESETS),
+                   *(f".specify/workflows/{name}" for name in WORKFLOWS), f".specify/workflows/steps/{STEP}"):
+        assert not (project / folder).exists(), f"{folder} is still there"
+    for words in (["extension", "list"], ["preset", "list"], ["workflow", "list"], ["workflow", "step", "list"]):
+        listed = run(["specify", *words], project, env)
+        assert listed.returncode == 0 and "agentic" not in listed.stdout, (words, said(listed))
+
+    now = state_of(project)
+    assert {name: now.get(name) for name in was} == was, "a file the project had before the install is changed or gone"
+    agents = sorted(path.stem for path in (project / ".specify" / "agentic" / "agents").glob("*.yml"))
+    assert len(agents) >= 6, "team init wrote an agent's spec for each agent"
+    named = {".github/workflows/agentic-checks.yml", *(f".claude/agents/{agent}.md" for agent in agents), *(f".github/agents/{agent}.agent.md" for agent in agents)}
+    left = {name for name in now if name not in was and not name.startswith(".specify/")}
+    assert left == named, f"left outside .specify/ and not named by the guide: {sorted(left - named)}; named and not there: {sorted(named - left)}"
+    assert {name for name in now if name.startswith(".specify/agentic/")} >= {".specify/agentic/kit.yml", ".specify/agentic/roles.yml"}, "the project's settings stay"
+    # Of Spec Kit's own files, only the copies it keeps of the catalogs it read can still name the kit.
+    naming = sorted(name for name in now if name.startswith(".specify/") and not name.startswith(".specify/agentic/") and b"agentic" in (project / name).read_bytes())
+    assert all(name.startswith(tuple(f"{cache}/" for cache in CACHES)) for name in naming), f"files of Spec Kit's own that still name the kit: {naming}"
+    guide = read(REMOVE)
+    for cache in CACHES:
+        assert f"`{cache}`" in guide, f"{REMOVE} does not name the cache folder {cache}"
+    for words in ("`.github/workflows/agentic-checks.yml`", "`.claude/agents/<agent>.md`", "`.github/agents/<agent>.agent.md`", "`.specify/agentic/agents/`",
+                  "`.specify/agentic/`", "`.specify/extensions/.gitignore`", "**Delete it with the kit.**"):
+        assert words in guide, f"{REMOVE} does not name: {words}"
+
+
+@needs_the_stand_in
+def test_AC_016_after_an_install_by_name_the_guides_lines_take_the_kit_out_and_leave_the_project_as_it_was(host, certificate, workshop, tmp_path):
+    published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    project = a_new_project(tmp_path / "lite", env)
+    was = state_of(project)
+    add_the_catalogs(project, host, env)
+    for line in (["specify", "bundle", "install", "agentic-lite"], ["specify", "extension", "add", "agentic-mcp"]):
+        done = run(line, project, env)
+        assert done.returncode == 0, (line, said(done))
+    the_kits_own_commands(project, "lite", env)
+
+    lines = removal_lines("After an install by name")
+    assert lines == [["specify", "bundle", "remove", "agentic-lite"], ["specify", "extension", "remove", "agentic-mcp", "--force"]], lines
+    for line in lines:
+        done = run(line, project, env)
+        assert done.returncode == 0, (line, said(done))
+
+    catalogs = removal_lines("The catalogs, after an install by name")
+    assert [line[1:line.index("catalog")] for line in catalogs] == [["extension"], ["preset"], ["workflow"], ["workflow", "step"], ["bundle"]], catalogs
+    for line in catalogs:
+        done = run(line, project, env)
+        assert done.returncode == 0, (line, said(done))
+    for line in catalogs:
+        listed = run([*line[:line.index("remove")], "list"], project, env)
+        assert listed.returncode == 0 and "agentic-spec-kit" not in listed.stdout and host.base not in listed.stdout, (line, said(listed))
+
+    what_the_removal_left(project, was, env)
+
+
+def lines_after_the_script(profile: str, pack: str = "") -> list[list[str]]:
+    """The lines docs/remove.md gives after an install by the script, for the parts that the profile and its pack have."""
+    lines = removal_lines("After the install script")
+    removed = [line[3] for line in lines if line[1:3] == ["extension", "remove"]]
+    assert sorted(removed) == sorted(EXTENSIONS) and removed[-1] == "agentic", f"a line for each extension, the core one last: {removed}"
+    assert all(line[-1] == "--force" for line in lines if line[1:3] == ["extension", "remove"]), "each answers Spec Kit's question"
+    there = [*before.EXTENSIONS[profile], *([f"agentic-{pack}"] if pack else [])]
+    chosen = []
+    for line in lines:
+        if line[1:3] == ["extension", "remove"]:
+            if line[3] in there:
+                chosen.append(line)
+        elif line[1:3] == ["preset", "remove"]:
+            assert line[3] == "agentic-lite", "the guide writes the line for Lite and says which word changes"
+            chosen.append([*line[:3], f"agentic-{profile}"])
+        else:
+            chosen.append(line)
+    assert [line[1:] for line in chosen[:4]] == [*(["workflow", "remove", name] for name in before.WORKFLOWS), ["workflow", "step", "remove", STEP]], chosen[:4]
+    return chosen
+
+
+def removed_after_a_script(installer, profile: str, pack: str, tmp: Path) -> None:
+    """A project that an install script set up, then the guide's lines: the bundle command ends with 1, the parts go one by one."""
+    name, first, last = installer
+    more = ["-Profile", profile, *(["-Pack", pack] if pack else [])] if name.startswith("install.ps1") else [profile, *([pack] if pack else [])]
+    assert last in (["-Profile", "lite"], ["lite"]), "the walk's installers name Lite last"
+    env = {**os.environ, "GH_CONFIG_DIR": str(tmp / "no-gh-sign-in"), **NO_SIGN_IN}
+    project = a_new_project(tmp, env)
+    was = state_of(project)
+    done = run([*first, project, *more], tmp, env)
+    assert done.returncode == 0, said(done)
+    the_kits_own_commands(project, profile, env, pack)
+
+    done = run(["specify", "bundle", "remove", f"agentic-{profile}"], project, env)
+    assert done.returncode == 1 and "not installed" in done.stdout + done.stderr, said(done)
+    for line in lines_after_the_script(profile, pack):
+        done = run(line, project, env)
+        assert done.returncode == 0, (line, said(done))
+    what_the_removal_left(project, was, env)
+
+
+@before.needs_spec_kit
+@pytest.mark.parametrize("installer", walk.installers(), ids=lambda found: found[0])
+def test_AC_017_after_an_install_script_the_guides_lines_take_the_kit_out_part_by_part(installer, tmp_path):
+    removed_after_a_script(installer, "lite", "", tmp_path)
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_017_the_regulated_profile_and_its_pack_go_the_same_way(tmp_path):
+    removed_after_a_script(walk.installers()[0], "regulated", "hipaa", tmp_path)   # the system's own script first: on Windows, install.ps1 beyond Lite
+
+
+# ── REL-21: a published release tried where it is published ─────────────────────────────
+
+CHECK = ROOT / "scripts" / "check_release.py"
+RELEASE_CHECK = WORKFLOWS_OF_THE_PIPELINE / "release-check.yml"
+PARTS_OF = {"lite": 7, "standard": 11, "regulated": 12}
+
+
+def of_profile(told: str, profile: str) -> str:
+    """What the script said of one profile: the lines under its name."""
+    found = re.search(rf"^{profile}:\n((?:  .*\n|       .*\n)+)", told, re.M)
+    assert found, f"the script said nothing of {profile}:\n{told[-1500:]}"
+    return found.group(1)
+
+
+@needs_the_stand_in
+def test_AC_018_the_release_check_installs_each_bundle_by_name_holds_it_to_the_kit_and_removes_it(host, certificate, workshop, tmp_path):
+    version = published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    asked_before = len(host.asked)
+    done = run([sys.executable, CHECK, "--repository", host.base], tmp_path, env)
+    assert done.returncode == 0, said(done)
+    assert "FAIL" not in done.stdout, done.stdout[-1500:]
+    for profile, parts in PARTS_OF.items():
+        told = of_profile(done.stdout, profile)
+        for words in ("a new Spec Kit project", "the install guide gives five catalog lines", f"specify bundle install agentic-{profile}",
+                      f"{parts} parts, file for file the kit's", f"the installed kit says agentic-spec-kit {version}", "the installed kit's init",
+                      f"specify bundle remove agentic-{profile}", "no part is left"):
+            assert f"  ok   {words}\n" in told, (profile, words, told)
+        for words in ("specify extension add agentic-mcp", "agentic-mcp, file for file the kit's", "specify extension remove agentic-mcp --force"):
+            assert (f"  ok   {words}\n" in told) == (profile == "lite"), "what the guide adds by name beside a bundle is tried once, with Lite"
+    assert f"Release {version} installs by name from {host.base}" in done.stdout
+    asked = host.asked[asked_before:]
+    assert asked[0] == f"{host.REPOSITORY}/releases/latest/download/bundles.json", "it first reads which release is the newest there"
+    assert sum(1 for path in asked if path == f"{host.REPOSITORY}/releases/download/v{version}/extension-agentic-{version}.zip") == 3, "the core extension, once for each profile"
+
+
+@needs_the_stand_in
+def test_AC_018_the_release_check_names_a_file_that_is_not_the_kits_and_ends_with_1(host, certificate, workshop, tmp_path):
+    published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    kit = copy_of_the_kit(tmp_path)
+    shutil.copytree(ROOT / "docs", kit / "docs")   # the script reads the install guide of the kit it holds the files to
+    of_the_bundle, beside_it = "extensions/agentic-team/extension.yml", "extensions/agentic-mcp/extension.yml"   # a part of the bundle, and what the guide adds by name
+    for changed in (of_the_bundle, beside_it):
+        with (kit / changed).open("ab") as file:
+            file.write(b"\n# not what the release has\n")
+    done = run([sys.executable, CHECK, "--repository", host.base, "--kit", kit, "--profile", "lite"], tmp_path, env)
+    assert done.returncode == 1, said(done)
+    told = of_profile(done.stdout, "lite")
+    assert "  FAIL 7 parts, file for file the kit's\n" in told and f"       .specify/{of_the_bundle}: " in told, told
+    assert "  FAIL agentic-mcp, file for file the kit's\n" in told and f"       .specify/{beside_it}: " in told, told
+    assert "  ok   no part is left\n" in told, "the other steps still ran"
+    assert f"2 not as it should be:\n  lite: .specify/{of_the_bundle}: " in done.stdout and f"\n  lite: .specify/{beside_it}: " in done.stdout, done.stdout[-600:]
+    assert "standard:" not in done.stdout and "regulated:" not in done.stdout, "one profile was asked for"
+
+
+@needs_the_stand_in
+def test_AC_018_the_release_check_ends_with_2_and_makes_no_project_when_it_cannot_start(host, certificate, workshop, tmp_path):
+    version = published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+
+    # A kit of another version than the newest release there.
+    other = version.rsplit(".", 1)[0] + f".{int(version.rsplit('.', 1)[1]) + 1}"
+    kit = copy_of_the_kit(tmp_path)
+    shutil.copytree(ROOT / "docs", kit / "docs")
+    done = run([sys.executable, kit / "scripts" / "set_version.py", other], kit)
+    assert done.returncode == 0, said(done)
+    work = tmp_path / "kept"
+    done = run([sys.executable, CHECK, "--repository", host.base, "--kit", kit, "--keep", work], tmp_path, env)
+    assert done.returncode == 2 and "not the same release" in done.stderr and version in done.stderr and other in done.stderr, said(done)
+    assert not work.exists(), "no project was made"
+
+    # A host with no release.
+    done = run([sys.executable, CHECK, "--repository", f"{host.web}/nobody/nothing", "--keep", work], tmp_path, env)
+    assert done.returncode == 2 and "could not be read" in done.stderr, said(done)
+    assert not work.exists()
+
+    # No Spec Kit on the PATH.
+    empty = tmp_path / "an-empty-path"
+    empty.mkdir()
+    done = run([sys.executable, CHECK, "--repository", host.base, "--keep", work], tmp_path, {**env, "PATH": str(empty)})
+    assert done.returncode == 2 and "`specify` is not on the PATH" in done.stderr, said(done)
+    assert not work.exists()
+
+
+def test_AC_018_the_release_check_holds_a_file_as_these_tests_do_cr_lf_in_a_workflow_on_windows_alone(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("check_release", CHECK)
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    project, kit = tmp_path / "project", tmp_path / "kit"
+    pairs = [(".specify/workflows/flow", "workflows/flow", True), (".specify/extensions/part", "extensions/part", False)]
+    lines = b"one\ntwo\n"
+    for folder in (kit / "workflows" / "flow", kit / "extensions" / "part", project / ".specify" / "workflows" / "flow", project / ".specify" / "extensions" / "part"):
+        folder.mkdir(parents=True)
+        (folder / "file.yml").write_bytes(lines)
+    # What Python and a file manager leave beside a part's files is no file of the part, on either side.
+    (project / ".specify" / "extensions" / "part" / "__pycache__").mkdir()
+    (project / ".specify" / "extensions" / "part" / "__pycache__" / "code.cpython-312.pyc").write_bytes(b"compiled")
+    (kit / "extensions" / "part" / ".DS_Store").write_bytes(b"a file manager's")
+    assert check.not_the_kits(project, kit, pairs) == []
+
+    workflow, part = project / ".specify" / "workflows" / "flow" / "file.yml", project / ".specify" / "extensions" / "part" / "file.yml"
+    workflow.write_bytes(lines.replace(b"\n", b"\r\n"))
+    for windows, found in ((True, 0), (False, 1)):
+        monkeypatch.setattr(check, "WINDOWS", windows)
+        differ = check.not_the_kits(project, kit, pairs)
+        assert len(differ) == found and all(line.startswith(".specify/workflows/flow/file.yml: ") for line in differ), (windows, differ)
+        assert (differ == []) == is_the_kits_workflow(workflow.read_bytes(), lines, on_windows=windows), "as these tests hold a workflow's file"
+    workflow.write_bytes(b"one\r\ntwo\n")
+    monkeypatch.setattr(check, "WINDOWS", True)
+    assert len(check.not_the_kits(project, kit, pairs)) == 1, "some line ends CR LF and some not is no file of the kit's, on Windows too"
+    workflow.write_bytes(lines)
+
+    part.write_bytes(lines.replace(b"\n", b"\r\n"))
+    for windows in (True, False):
+        monkeypatch.setattr(check, "WINDOWS", windows)
+        assert [line.split(": ")[0] for line in check.not_the_kits(project, kit, pairs)] == [".specify/extensions/part/file.yml"], "an extension's file is the kit's bytes on every system"
+    part.unlink()
+    (project / ".specify" / "workflows" / "flow" / "left-behind.tmp").write_bytes(b"x")
+    assert check.not_the_kits(project, kit, pairs) == [".specify/workflows/flow/left-behind.tmp: no file of the kit's", ".specify/extensions/part/file.yml: not installed"]
+
+
+# ── REL-22: the workflow that runs it on each system ────────────────────────────────
+
+def test_AC_019_the_release_check_workflow_reads_only_and_runs_the_script_on_three_systems_with_two_spec_kits():
+    assert RELEASE_CHECK.is_file(), "there is no .github/workflows/release-check.yml"
+    text, workflow = RELEASE_CHECK.read_text(encoding="utf-8"), load(RELEASE_CHECK)
+    code = "\n".join(line.split("   #")[0] for line in text.splitlines() if not line.lstrip().startswith("#"))   # the file without its comments
+    on = workflow.get("on", workflow.get(True))   # YAML reads a bare `on` as the truth value
+    assert on == {"release": {"types": ["published"]},
+                  "workflow_dispatch": {"inputs": {"tag": {"description": on["workflow_dispatch"]["inputs"]["tag"]["description"], "required": True, "type": "string"}}}}, on
+    assert workflow["permissions"] == {"contents": "read"} and list(workflow["jobs"]) == ["installs"]
+    job = workflow["jobs"]["installs"]
+    assert "permissions" not in job and isinstance(job.get("timeout-minutes"), int)
+    assert not re.search(r"^\s*[a-z-]+:\s*write\b", text, re.M), "no write permission anywhere in the file"
+    for word in ("secrets.", "github.token", "GITHUB_TOKEN", "GH_TOKEN", "pull_request", "schedule", "push:"):
+        assert word not in code, f"the workflow names {word}"
+
+    tests = load(WORKFLOWS_OF_THE_PIPELINE / "tests.yml")
+    upstream = read("extensions/agentic/scripts/agentic_kit/upstream.py")
+    oldest, newest = (re.search(rf'^{name} = "([^"]+)"', upstream, re.M).group(1) for name in ("OLDEST", "NEWEST_TESTED"))
+    matrix = job["strategy"]["matrix"]
+    assert job["strategy"]["fail-fast"] is False and job["runs-on"] == "${{ matrix.system }}"
+    assert sorted(matrix["system"]) == sorted({other["runs-on"] for other in tests["jobs"].values()}), "the systems of tests.yml"
+    assert matrix["speckit"] == [oldest, newest], "the oldest release the kit supports and the newest it was tested with"
+
+    steps = job["steps"]
+    pinned = {step["uses"] for other in tests["jobs"].values() for step in other["steps"] if "uses" in step}
+    uses = [step["uses"] for step in steps if "uses" in step]
+    assert set(uses) <= pinned and all(len(action.split("@")[1]) == 40 for action in uses), "every action is one tests.yml uses, at the same commit"
+    checkouts = [step["with"] for step in steps if "actions/checkout@" in str(step.get("uses"))]
+    assert checkouts == [{"persist-credentials": False},
+                         {"ref": "${{ github.event.release.tag_name || inputs.tag }}", "path": "at-the-tag", "persist-credentials": False}], checkouts
+    assert all("${{" not in str(step.get("run", "")) for step in steps), "a value reaches a command through the environment, never pasted into it"
+    runs = [step for step in steps if "run" in step]
+    assert [step["run"] for step in runs] == ['python -m pip install "pyyaml==6.0.3" "specify-cli==$SPECKIT"', "python scripts/check_release.py --kit at-the-tag"]
+    assert runs[0]["env"] == {"SPECKIT": "${{ matrix.speckit }}"} and runs[0]["shell"] == "bash" and "env" not in runs[1]
+    assert not any(word in step["run"] for step in runs for word in ("pytest", "gh ")), "no test, and nothing that needs a sign-in"
+
+
+# ── REL-23: the documents ───────────────────────────────────────────────────────────
+
+def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_say_what_has_not_run():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    limits = flat(read("docs/limits.md"))
+    by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
+    for words in ("- **A script tries a published release where it is published. A workflow runs it on three systems, and had not run on 2026-12-13** (REL-21, REL-22).",
+                  "runs the install guide's five catalog lines as they are written, installs the bundle by its name, holds every installed file to the kit's",
+                  "On 2026-12-13 it ran against release 0.7.0 on GitHub, on Linux, with Spec Kit 1.5.0 and with 1.4.3, and ended with 0 both times.",
+                  "`.github/workflows/release-check.yml` runs it on Linux, Windows and macOS, each with both of those Spec Kit releases, "
+                  "when a release is published and when a person starts it for a tag.",
+                  "On 2026-12-13, when this was written, that workflow had not run, so nothing had been installed from GitHub on Windows or on macOS; "
+                  "its page on GitHub has the runs since.",
+                  "The kit's tests run the script against the stand-in.",
+                  "- **The kit can be taken out of a project again, and that was tried on new projects alone** (`docs/remove.md`, REL-19, REL-20).",
+                  "After an install by name one command removes a bundle's parts, and five more take the catalogs out of the project's lists; "
+                  "after the install script each part goes by its own command.",
+                  "No file that the project had before the install is touched.",
+                  "of it the pipeline's file has to be deleted by hand: it calls a script that is gone",
+                  "No command of the kit removes anything.",
+                  "Tried on Linux on 2026-12-13, with Spec Kit 1.5.0 and 1.4.3, and by the kit's tests; never on a project that had worked specs through the kit.",
+                  "- **The kit is in none of upstream's community catalogs.** Asking for that is the owner's. Upstream's guide for a listing, read on 2026-12-13, "
+                  "asks for a bundle's file under the name `<id>-<version>.zip`",
+                  "release 0.7.0 has the same two files as `bundle-<id>-<version>.zip`"):
+        assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
+    assert "once a release exists" not in limits, "a release exists"
+
+    remove = flat(read(REMOVE))
+    for words in ("- **On Linux, on 2026-12-13, with Spec Kit 1.5.0 and 1.4.3.**", "Each time no file of the new project was changed or gone",
+                  "The kit's pipeline runs those tests on Linux, Windows and macOS. On 2026-12-13, when this was written, they had run on Linux alone, "
+                  "and the pipeline's page on GitHub has the runs since.",
+                  "- **Not tried.** A project that has worked specs through the kit", "A project with catalogs of its own beside the kit's.",
+                  "`specify bundle remove` ends with 1 and says that the bundle is not installed",
+                  "The number is 0 where the kit's catalog is the only one the project added.",
+                  "After an install by name, four cache folders still hold the copies it made of the kit's catalogs",
+                  "Nothing in them is installed, and they can be deleted. Nothing else of Spec Kit's names the kit once the lines of section 1 have run."):
+        assert words in remove, f"{REMOVE} does not say: {words}"
+
+    guide, upgrade, readme = (flat(read(rel)) for rel in ("docs/install.md", "docs/upgrade.md", "README.md"))
+    assert "**Out again.** `docs/remove.md` has the lines that take the kit out of a project, after either way of installing, and says what stays." in guide
+    assert "To take the kit out of a project instead, see `docs/remove.md`." in upgrade
+    for words in ("| Take the kit out of a project again | [`docs/remove.md`](docs/remove.md) | |",
+                  "| `docs/remove.md` | How to take the kit out of a project again, what stays, and what was tried. |",
+                  "and `check_release.py`, which tries a published release where it is published: each bundle installed by its name, held to the kit's files and removed again. |",
+                  "| `.github/workflows/release-check.yml` | Runs `scripts/check_release.py` on Linux, Windows and macOS, each with the oldest Spec Kit the kit supports "
+                  "and the newest it was tested with, when a release is published and when a person starts it for a tag",
+                  "It can only read. On 2026-12-13, when this was written, it had not run; its page on GitHub has the runs since. |",
+                  "| `docs/release-notes.md` | What each slice contains, and each change since. Release 0.7.0 is published since 2026-12-13. |"):
+        assert words in readme, f"README.md does not say: {words}"
+    assert "nothing has been released" not in readme
+
+    def head(path: Path, ends: str) -> str:
+        return flat(" ".join(line.lstrip("# ") for line in path.read_text(encoding="utf-8").split(ends)[0].splitlines()))
+
+    script = head(ROOT / "scripts" / "install.sh", "\nset -euo pipefail\n")
+    assert "From a published release of the kit the bundle installs by its name instead, with no clone" in script and "docs/remove.md says how the parts are taken out again." in script
+    assert "published none" not in script and "cannot be installed by its name" not in script, "the kit has published its catalogs"
+    assert "Once it is, release-check.yml installs it by name from GitHub on three systems." in head(RELEASE, "\nname: release\n")
+    check = head(RELEASE_CHECK, "\nname: release check\n")
+    for words in ("It runs when a release is published, and when a person starts it and names the tag of the newest release.",
+                  "The checkouts do not keep the workflow's token and no other step is given it",
+                  "On 2026-12-13, when this was written, this workflow had not run; its page on GitHub has the runs since.",
+                  "The script ran that day against release 0.7.0 on GitHub, on Linux, with both Spec Kit releases below."):
+        assert words in check, f"the head of release-check.yml does not say: {words}"
+

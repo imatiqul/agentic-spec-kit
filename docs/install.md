@@ -40,6 +40,8 @@ With a coding agent, the skill `agentic-spec-kit-install` in this repository's `
 
 **Bundles.** `bundles/` holds one Spec Kit bundle manifest for each profile. Each lists what the script installs for that profile, and Spec Kit's own validator finds each well-formed, at 1.4.3 and at 1.4.8 (`tests/test_releases.py`). A bundle installs by its name from a published release of the kit: "Install by name", below. Spec Kit resolves a bundle's parts only through catalogs, and a release is what carries them. Until 2026-12-07 the three manifests were ones that Spec Kit's validator refused, and they listed less than the script installs.
 
+**Out again.** `docs/remove.md` has the lines that take the kit out of a project, after either way of installing, and says what stays.
+
 **A newer kit, later.** Run the newer kit's script again in the project, with the same profile. It installs every part over what is there. `docs/upgrade.md` has the steps, what the install leaves alone, and what was seen when it was tried.
 
 ### Install without a clone
