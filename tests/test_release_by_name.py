@@ -1411,6 +1411,7 @@ def test_AC_031_the_guides_line_shows_a_guard_that_is_on_and_a_python_without_py
     call, words = the_guides_check()
     assert call == {"tool_name": "Write", "tool_input": {"file_path": ROLES}}, call
     assert words == the_hooks_words(project), "the guide's line gives the event script what the hook in the agent's settings gives it"
+    assert the_hooks_python(project) in ("python3", "python"), "in a project with no .venv, the hook starts the Python that the path gives"
 
     def nothing_said(done) -> bool:
         return done.returncode == 0 and "guard" not in done.stdout + done.stderr
@@ -1437,6 +1438,60 @@ def test_AC_031_the_guides_line_shows_a_guard_that_is_on_and_a_python_without_py
     alone = subprocess.run([sys.executable, str(project / ".specify" / "extensions" / "agentic-team" / "scripts" / "guard.py")], cwd=str(project), env=without,
                            input=json.dumps(call), capture_output=True, text=True, encoding="utf-8", errors="replace")
     assert alone.returncode == 0 and "agentic path guard is not active: " in alone.stderr, said(alone)
+
+
+# ── REL-33, REL-34: which Python the guard's hook starts ────────────────────────────────
+
+def the_hooks_python(project: Path) -> str:
+    """The first word of the guard's hook in the agent's settings: the Python that the hook starts, as Spec Kit picked it when it wrote the hook."""
+    settings = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    commands = [hook["command"] for entry in settings["hooks"]["PreToolUse"] for hook in entry["hooks"] if GUARD in hook.get("command", "")]
+    assert len(commands) == 1, commands
+    return commands[0].split()[0]
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_033_with_a_venv_in_the_project_the_hook_starts_that_python_by_a_path_from_the_projects_root(tmp_path):
+    name, first, last = walk.installers()[0]
+    env = {name: value for name, value in {**os.environ, "GH_CONFIG_DIR": str(tmp_path / "no-gh-sign-in"), **NO_SIGN_IN}.items() if name != "PYTHONPATH"}
+    project = a_new_project(tmp_path, env)
+
+    # The project has a virtual environment of its own before Spec Kit writes the hook: one with no package in it.
+    its_own = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
+    made = run([sys.executable, "-m", "venv", "--without-pip", project / ".venv"], project, env)
+    assert made.returncode == 0 and (project / its_own).exists(), said(made)
+    done = run([*first, project, *last], tmp_path, env)
+    assert done.returncode == 0, (name, said(done))
+    assert the_hooks_python(project) == its_own, "Spec Kit starts the hook with the project's own .venv, named from the project's root"
+    the_kits_own_commands(project, "lite", env)
+    call, words = the_guides_check()
+    assert words == the_hooks_words(project)
+
+    # That Python has no PyYAML: the guard cannot load the kit, lets the write through and says nothing.
+    done = by_hand(project, env, call, words, python=project / its_own)
+    assert done.returncode == 0 and "guard" not in done.stdout + done.stderr, said(done)
+
+    # With PyYAML in it, the same line stops the write.
+    where = run([project / its_own, "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"], project, env)
+    assert where.returncode == 0, said(where)
+    shutil.copytree(Path(yaml.__file__).parent, Path(where.stdout.strip()) / "yaml")
+    done = by_hand(project, env, call, words, python=project / its_own)
+    assert done.returncode == 2 and "agentic path guard: " in done.stderr and ROLES in done.stderr, said(done)
+
+    # The hook names that Python from the project's root. From another folder the name leads nowhere.
+    (project / "src").mkdir()
+    assert not (project / "src" / its_own).exists()
+    bash = walk.bash_program()
+    if os.name != "nt" and bash:   # the hook's whole command, as a shell starts it for a runtime: from the root it stops the write, from src/ it cannot start
+        settings = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        command = next(hook["command"] for entry in settings["hooks"]["PreToolUse"] for hook in entry["hooks"] if GUARD in hook.get("command", ""))
+        ends = {}
+        for folder in (project, project / "src"):
+            started = subprocess.run([bash, "-c", command], cwd=str(folder), env={**env, "CLAUDE_PROJECT_DIR": str(project)}, input=json.dumps(call),
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace")
+            ends[folder.name] = started.returncode
+        assert ends == {project.name: 2, "src": 127}, ends
 
 
 # ── REL-21: a published release tried where it is published ─────────────────────────────
@@ -2030,29 +2085,66 @@ def test_AC_032_the_documents_say_how_to_see_that_the_guard_is_on_and_what_turns
     guide, limits = flat(read("docs/install.md")), flat(read("docs/limits.md"))
     check = guide.split("## 3. Check")[1].split(" ## 4. ")[0]
     for words in ("To see that the path guard is on, hand its hook a call that it has to stop. From the project's root, once `init` has run, in bash or another POSIX "
-                  "shell, with the `python3` that your coding agent's runtime finds:",
+                  "shell:",
                   "Where the guard is on, the line says `agentic path guard:` and why the write is stopped, and ends with 2.",
                   "Where it ends with 0, the guard stops nothing, and there are three such cases. Before `init` has run, the guard judges nothing until the project has "
-                  "its `kit.yml`. Where that `python3` has no PyYAML, the guard cannot load the kit and lets every call through. In both the line says nothing.",
+                  "its `kit.yml`. Where that Python has no PyYAML, the guard cannot load the kit and lets every call through. In both the line says nothing.",
                   "Where a hook is left of an extension that is gone (`docs/remove.md`), the line says `Event command 'speckit.agentic-team.guard' not found` if that "
-                  "`python3` can import Spec Kit, and nothing if it cannot.",
+                  "Python can import Spec Kit, and nothing if it cannot.",
                   "Where no hook was written, as after `specify bundle install` alone, there is no `.specify/events.py`: `python3` says that it cannot open the file, and "
                   "ends with 2 as well, so read the words.",
-                  "The line is the hook's own command, as Spec Kit 1.4.3 and 1.5.0 write it for Claude Code; it was run on Linux on 2026-12-14, and no coding agent's "
-                  "runtime has run the hook yet."):
+                  "The line is the hook's own command, as Spec Kit 1.4.3 and 1.5.0 write it for Claude Code in a project with no `.venv`; it was run on Linux on "
+                  "2026-12-14, the kit's tests run it on Linux, Windows and macOS since the run of pull request 24 that day, and no coding agent's runtime has run the "
+                  "hook yet."):
         assert words in check, f"docs/install.md, section 3, does not say: {words}"
     start = guide.split("## Before you start")[1].split(" ## 1. ")[0]
-    assert ("The path guard's hook starts `python3`, as Spec Kit writes it for Claude Code: that Python needs PyYAML as well, or the guard lets every call through and "
-            "says nothing. Section 3 has a line that shows whether the guard is on.") in start, "docs/install.md, before the start, does not name the hook's Python"
+    assert ("The path guard's hook starts the Python that Spec Kit picks when it writes the hook: the project's `.venv` if it has one, else `python3`, else `python`. "
+            "That Python needs PyYAML as well, or the guard lets every call through and says nothing. Section 3 has a line that shows whether the guard is on.") in start, \
+        "docs/install.md, before the start, does not name the hook's Python"
     by_name = guide.split("### Install by name")[1].split(" ## 2. Configure")[0]
-    assert ("Run by hand there, the hook stopped a write to `.specify/agentic/roles.yml`; no coding agent's runtime has run the guard yet (`docs/limits.md`). "
-            "Section 3 has the line that shows whether it is on.") in by_name, "docs/install.md, on installing by name, does not say what the hook did by hand"
+    assert ("Run by hand there, the hook stopped a write to `.specify/agentic/roles.yml`, and the kit's tests of it first ran on Windows and on macOS that day, in the "
+            "run of pull request 24, and passed; no coding agent's runtime has run the guard yet (`docs/limits.md`). Section 3 has the line that shows whether it is "
+            "on.") in by_name, "docs/install.md, on installing by name, does not say what the hook did by hand"
 
-    assert ("The hook starts `python3`, as Spec Kit writes it: where that Python has no PyYAML, the guard cannot load the kit and lets every call through, and what it "
-            "says of that is lost, since Spec Kit's event script passes a command's words on only when the command ends with another code than 0. Seen on 2026-12-14 on "
-            "Linux, with Spec Kit 1.4.3 and 1.5.0; `docs/install.md`, section 3, has a line that shows whether the guard is on.") in limits, \
-        "docs/limits.md, at the path guard's point, does not say what a python3 without PyYAML means"
+    assert ("The hook starts the Python that Spec Kit picks when it writes the hook, the project's `.venv` if it has one, else `python3`, else `python`: where that "
+            "Python has no PyYAML, the guard cannot load the kit and lets every call through, and what it says of that is lost, since Spec Kit's event script passes a "
+            "command's words on only when the command ends with another code than 0.") in limits, \
+        "docs/limits.md, at the path guard's point, does not say what a Python without PyYAML means"
+    assert "`docs/install.md`, section 3, has a line that shows whether the guard is on." in limits
     released = limits.split("## A release that installs by name")[1].split(" ## ")[0]
     assert ("Run by hand there, with a call of the Write tool as its input, the hook that the two lines write stopped a write to `.specify/agentic/roles.yml` and let "
-            "one under `src/` through, and a test does the same; no coding agent's runtime has run it.") in released, \
+            "one under `src/` through, and a test does the same: it first ran on Windows and on macOS that day, in the run of pull request 24, and passed. No coding "
+            "agent's runtime has run it.") in released, \
         "docs/limits.md, on the release that installs by name, does not say what the hook did by hand"
+
+
+# ── REL-33, REL-35: the documents ───────────────────────────────────────────────────────
+
+def test_AC_034_the_documents_say_which_python_the_hook_starts_and_that_the_tests_ran_on_three_systems():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    guide, limits, adapters = (flat(read(rel)) for rel in ("docs/install.md", "docs/limits.md", "docs/adapters/agent-runtime.md"))
+    check = guide.split("## 3. Check")[1].split(" ## 4. ")[0]
+    for words in ("Start the line with the Python that the hook itself starts. `.claude/settings.json` has the hook's command: where that begins with another word than "
+                  "`python3`, such as `.venv/bin/python` or `python`, write that word in the place of `python3`. Spec Kit picks it when it writes the hook: the "
+                  "project's `.venv` if it has one, else `python3`, else `python`.",
+                  "Where the hook starts the project's `.venv`, it names that Python by a path from the project's root. By Claude Code's reference a hook runs in the "
+                  "folder that the agent is working in, and a hook that ends with another code than 2 does not stop the call: started from another folder, the hook "
+                  "does not find that Python and ends with 127, and the write goes on. That was tried with a shell in the runtime's place.",
+                  "the kit's tests run it on Linux, Windows and macOS since the run of pull request 24 that day"):
+        assert words in check, f"docs/install.md, section 3, does not say: {words}"
+    for words in ("Where it is the project's `.venv`, the hook names it by a path from the project's root. By Claude Code's reference a hook runs in the folder that the "
+                  "agent is working in, and one that ends with another code than 2 does not stop the call: started from another folder, the hook does not find that "
+                  "Python and ends with 127, and the write goes on.",
+                  "Seen on 2026-12-14 on Linux, with Spec Kit 1.4.3 and 1.5.0, and with a shell in the runtime's place."):
+        assert words in limits, f"docs/limits.md, at the path guard's point, does not say: {words}"
+    assert ("On Claude Code the hook is there after the install script. After an install by name it takes two more lines (`docs/install.md`, \"Install by name\"). It "
+            "guards only where the Python that it starts has PyYAML: `docs/install.md`, section 3, has a line that shows whether the guard is on, and `docs/limits.md` "
+            "says what turns it off without a word.") in adapters, "docs/adapters/agent-runtime.md does not send the reader to the lines and to the limits"
+
+    # What a look at Spec Kit's code put right: the hook does not always start python3.
+    for rel, text in (("docs/install.md", guide), ("docs/limits.md", limits)):
+        for gone in ("starts `python3`, as Spec Kit writes it", "with the `python3` that your coding agent's runtime finds", "Where that `python3` has no PyYAML",
+                     "if that `python3` can import Spec Kit"):
+            assert gone not in text, f"{rel} still says: {gone}"

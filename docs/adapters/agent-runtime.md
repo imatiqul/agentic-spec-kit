@@ -21,6 +21,10 @@ Two limits apply everywhere:
 - The path guard judges file-writing tools. A write made through a shell command passes the guard and is caught only by the diff check.
 - Agent identities in work items and the audit log are recorded by the kit. Nothing proves which model produced a change.
 
+On Claude Code the hook is there after the install script. After an install by name it takes two more lines (`docs/install.md`, "Install by name"). It guards
+only where the Python that it starts has PyYAML: `docs/install.md`, section 3, has a line that shows whether the guard is on, and `docs/limits.md` says what
+turns it off without a word.
+
 Sources for the two file formats, read on 2026-11-21: the Claude Code subagent and hooks reference
 (`code.claude.com/docs/en/sub-agents`, `.../hooks`) and GitHub's custom agents configuration reference
 (`docs.github.com/en/copilot/reference/custom-agents-configuration`). Neither runtime was run in this
