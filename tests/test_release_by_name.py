@@ -1089,6 +1089,9 @@ def test_AC_009_the_guide_leads_with_the_install_script_and_installing_by_name_f
 # ── REL-19, REL-20: the kit taken out of a project again ────────────────────────────
 
 REMOVE = "docs/remove.md"
+GUARD = "speckit.agentic-team.guard"   # the command that the agent team asks the coding agent's runtime to run before each tool call
+OFF, ON = ["specify", "extension", "disable", "agentic-team"], ["specify", "extension", "enable", "agentic-team"]
+ROLES = ".specify/agentic/roles.yml"   # a file that only people and kit commands write: the guard stops a file tool's write to it
 NO_SIGN_IN = {"GH_TOKEN": "", "GITHUB_TOKEN": ""}
 
 
@@ -1108,6 +1111,53 @@ def the_kits_own_commands(project: Path, profile: str, env: dict, pack: str = ""
     """`init` and `team init`, as a project runs them after the install: they write what the removal leaves."""
     for words in (["init", "--profile", profile, "--repository", "owner/name", *(["--pack", pack] if pack else [])],
                   ["team", "init", "--runtimes", "claude,copilot,sequential"]):
+        done = run([sys.executable, walk.KIT, *words], project, env)
+        assert done.returncode == 0, (words, said(done))
+
+
+def the_guards_hook(project: Path) -> bool:
+    """Whether the agent's settings in the project call the guard: Spec Kit writes that for Claude Code as a hook in .claude/settings.json."""
+    settings = project / ".claude" / "settings.json"
+    return settings.is_file() and GUARD in settings.read_text(encoding="utf-8")
+
+
+def by_hand(project: Path, env: dict, call: dict, words: list, python=sys.executable):
+    """Spec Kit's event script in the project, run as the hook's command runs it: the words that follow it there, and a tool call as JSON on standard input."""
+    return subprocess.run([str(python), str(project / ".specify" / "events.py"), *words], cwd=str(project), env={**env, "CLAUDE_PROJECT_DIR": str(project)},
+                          input=json.dumps(call), capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def the_hooks_words(project: Path) -> list:
+    """What the hook in the agent's settings gives Spec Kit's event script: the guard's command, the event and a time limit."""
+    settings = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    commands = [hook["command"] for entry in settings["hooks"]["PreToolUse"] for hook in entry["hooks"] if GUARD in hook.get("command", "")]
+    assert len(commands) == 1, commands
+    words = commands[0].split()
+    return words[next(index for index, word in enumerate(words) if "events.py" in word) + 1:]
+
+
+def the_guard_stops_a_write(project: Path, env: dict) -> None:
+    """Run by hand as the settings give it, the hook stops a file tool's write to roles.yml and lets one to the project's source through."""
+    words = the_hooks_words(project)
+    assert words[:2] == [GUARD, "pre_tool_use"], words
+    call = {"session_id": "by-hand", "hook_event_name": "PreToolUse", "cwd": str(project), "tool_name": "Write"}
+    done = by_hand(project, env, {**call, "tool_input": {"file_path": str(project / ROLES), "content": "x"}}, words)
+    assert done.returncode == 2 and "agentic path guard: " in done.stderr and "roles.yml" in done.stderr, said(done)
+    done = by_hand(project, env, {**call, "tool_input": {"file_path": str(project / "src" / "app.py"), "content": "x"}}, words)
+    assert done.returncode == 0 and "agentic path guard" not in done.stdout + done.stderr, said(done)
+
+
+def works_a_spec(project: Path, env: dict) -> None:
+    """The installed kit works one spec to its first gate and writes what a project keeps of that: a brief, the trace, a decision and an audit entry."""
+    spec = project / "specs" / walk.SPEC / "spec.md"
+    spec.parent.mkdir(parents=True)
+    spec.write_text(walk.SPEC_MD, encoding="utf-8", newline="\n")
+    source = project / "src" / "greeting" / "hello.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("def greet(name):\n    return f'Hello, {name}'\n", encoding="utf-8", newline="\n")
+    for words in (["report", "gates"], ["gate", "--spec", walk.SPEC, "--gate", "G1"], ["brief", "--spec", walk.SPEC, "--gate", "G1", "--write"], ["trace", "--write"],
+                  ["decision", "--spec", walk.SPEC, "--title", "Which greeting", "--by", "product-owner", "add"],
+                  ["audit", "--log", walk.SPEC, "--actor-type", "human", "--actor-id", "owner", "--action", "read the brief for G1", "--spec", walk.SPEC]):
         done = run([sys.executable, walk.KIT, *words], project, env)
         assert done.returncode == 0, (words, said(done))
 
@@ -1154,7 +1204,8 @@ def test_AC_016_after_an_install_by_name_the_guides_lines_take_the_kit_out_and_l
     the_kits_own_commands(project, "lite", env)
 
     lines = removal_lines("After an install by name")
-    assert lines == [["specify", "bundle", "remove", "agentic-lite"], ["specify", "extension", "remove", "agentic-mcp", "--force"]], lines
+    assert lines == [["specify", "extension", "disable", "agentic-team"], ["specify", "bundle", "remove", "agentic-lite"],
+                     ["specify", "extension", "remove", "agentic-mcp", "--force"]], lines
     for line in lines:
         done = run(line, project, env)
         assert done.returncode == 0, (line, said(done))
@@ -1224,6 +1275,170 @@ def test_AC_017_the_regulated_profile_and_its_pack_go_the_same_way(tmp_path):
     removed_after_a_script(walk.installers()[0], "regulated", "hipaa", tmp_path)   # the system's own script first: on Windows, install.ps1 beyond Lite
 
 
+# ── REL-28: the kit taken out of a project that has worked a spec ───────────────────────
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_026_the_removal_leaves_what_a_project_wrote_while_it_worked_a_spec(tmp_path):
+    name, first, last = walk.installers()[0]
+    env = {**os.environ, "GH_CONFIG_DIR": str(tmp_path / "no-gh-sign-in"), **NO_SIGN_IN}
+    project = a_new_project(tmp_path, env)
+    done = run([*first, project, *last], tmp_path, env)
+    assert done.returncode == 0, (name, said(done))
+    the_kits_own_commands(project, "lite", env)
+    works_a_spec(project, env)
+    assert the_guards_hook(project), "the install script adds each extension by itself, and Spec Kit wires the guard with it"
+    the_guard_stops_a_write(project, env)
+
+    worked = state_of(project)
+    for written in (f"specs/{walk.SPEC}/spec.md", f"specs/{walk.SPEC}/briefs/G1.md", f"specs/{walk.SPEC}/decision-log.yml", f"specs/{walk.SPEC}/trace-manifest.json",
+                    "src/greeting/hello.py", f".specify/agentic/audit/{walk.SPEC}.jsonl", ".specify/agentic/kit.yml", ".github/workflows/agentic-checks.yml"):
+        assert written in worked, f"working the spec did not write {written}"
+    for line in lines_after_the_script("lite"):
+        done = run(line, project, env)
+        assert done.returncode == 0, (line, said(done))
+
+    now = state_of(project)
+    for folder in (*(f".specify/extensions/{part}" for part in EXTENSIONS), *(f".specify/presets/{part}" for part in PRESETS),
+                   *(f".specify/workflows/{part}" for part in WORKFLOWS), f".specify/workflows/steps/{STEP}"):
+        assert not (project / folder).exists(), f"{folder} is still there"
+    assert not set(now) - set(worked), "the removal added no file"
+    # What went or changed is Spec Kit's: the parts, the kit's commands as the agent reads them, its lists, and what it wired for the path guard.
+    spec_kits = (".specify/extensions/", ".specify/presets/", ".specify/workflows/", ".specify/integrations/", ".claude/skills/", ".claude/commands/")
+    not_as_it_was = sorted(file for file in worked if now.get(file) != worked[file]
+                           and not file.startswith(spec_kits) and file not in (".specify/extensions.yml", ".claude/settings.json", ".specify/events.py"))
+    assert not not_as_it_was, f"changed or gone, and neither a part nor Spec Kit's own: {not_as_it_was}"
+    assert not the_guards_hook(project), "after the install script each extension is removed by itself, and Spec Kit takes the guard's hook out with it"
+
+
+# ── REL-29: the path guard after an install by name ─────────────────────────────────────
+
+@needs_the_stand_in
+def test_AC_027_after_a_bundle_the_guides_two_lines_wire_the_guard_and_the_removals_first_line_takes_it_out(host, certificate, workshop, tmp_path):
+    published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    install, remove = ["specify", "bundle", "install", "agentic-lite"], ["specify", "bundle", "remove", "agentic-lite"]
+    lines = by_name_lines()
+    assert lines[lines.index(install) + 1:lines.index(install) + 3] == [OFF, ON], "the install guide turns the team extension off and on right after the bundle's line"
+    removal = removal_lines("After an install by name")
+    assert removal[:2] == [OFF, remove], "the removal guide turns it off before the bundle's line"
+    dispatcher = Path(".specify") / "events.py"
+
+    def with_the_bundle(folder: str) -> Path:
+        project = a_new_project(tmp_path / folder, env)
+        add_the_catalogs(project, host, env)
+        done = run(install, project, env)
+        assert done.returncode == 0, said(done)
+        return project
+
+    def ran(line: list, project: Path) -> None:
+        done = run(line, project, env)
+        assert done.returncode == 0, (line, said(done))
+
+    # A bundle's install wires no event. The guide's two lines do, and change nothing else of the project's.
+    project = with_the_bundle("by-the-guide")
+    the_kits_own_commands(project, "lite", env)   # the guard judges nothing until the project has its kit.yml
+    assert not the_guards_hook(project) and not (project / dispatcher).exists(), "a bundle's install wired the guard: if Spec Kit now does that, the guide's two lines can go"
+    before = state_of(project)
+    ran(OFF, project)
+    ran(ON, project)
+    assert the_guards_hook(project) and (project / dispatcher).is_file(), "off and on again, the team extension has its hook in the agent's settings"
+    now = state_of(project)
+    assert sorted(file for file in set(before) | set(now) if before.get(file) != now.get(file)) == [
+        ".claude/settings.json", ".specify/events.py", ".specify/integrations/claude.manifest.json"], "the hook, the script it calls and one list of Spec Kit's"
+    the_guard_stops_a_write(project, env)
+
+    # The removal's first line takes the hook out and keeps a key of the project's own; the bundle's line then leaves no part.
+    settings = project / ".claude" / "settings.json"
+    held = json.loads(settings.read_text(encoding="utf-8"))
+    held["permissions"] = {"allow": ["Bash(ls:*)"]}
+    settings.write_text(json.dumps(held, indent=2) + "\n", encoding="utf-8")
+    ran(removal[0], project)
+    assert not the_guards_hook(project) and not (project / dispatcher).exists(), "turned off, the extension's hook and its script are gone"
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"permissions": {"allow": ["Bash(ls:*)"]}}, "the project's own key stays, and nothing of Spec Kit's beside it"
+    ran(removal[1], project)
+    for part in ("agentic", "agentic-team"):
+        assert not (project / ".specify" / "extensions" / part).exists(), f"{part} is still there"
+
+    # Settings of the project's own, there before the kit: the bundle leaves them as they are, and the two lines add the guard's hook beside them.
+    own = {"permissions": {"allow": ["Bash(ls:*)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo a-hook-of-the-projects-own"}]}]}}
+
+    def has_its_own(project: Path) -> bool:
+        now = json.loads((project / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        return now["permissions"] == own["permissions"] and own["hooks"]["PreToolUse"][0] in now["hooks"]["PreToolUse"]
+
+    project = a_new_project(tmp_path / "with-settings-of-its-own", env)
+    settings = project / ".claude" / "settings.json"
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text(json.dumps(own, indent=2) + "\n", encoding="utf-8")
+    was = settings.read_bytes()
+    add_the_catalogs(project, host, env)
+    ran(install, project)
+    assert settings.read_bytes() == was, "a bundle's install leaves the project's settings as they were"
+    ran(OFF, project)
+    ran(ON, project)
+    assert the_guards_hook(project) and has_its_own(project), "the guard's hook, beside the project's own rule and hook"
+
+    # Without the first line, a bundle's removal leaves the hook: that is what the line is for. The hook then finds no command, and lets every call through.
+    ran(remove, project)
+    assert the_guards_hook(project) and (project / dispatcher).is_file(), "a bundle's removal took the hook out: if Spec Kit now does that, the removal's first line can go"
+    assert has_its_own(project), "the project's own rule and hook are as they were"
+    call, words = the_guides_check()
+    done = by_hand(project, env, call, words)
+    told = done.stdout + done.stderr   # Spec Kit's own code says that the command is gone; the event script's own resolver says nothing
+    assert done.returncode == 0 and "agentic path guard" not in told, said(done)
+    assert f"Event command '{GUARD}' not found" in told if importlib.util.find_spec("specify_cli") else GUARD not in told, said(done)
+
+
+# ── REL-32: how to see that the guard is on, and what turns it off without a word ───────
+
+def the_guides_check() -> tuple:
+    """The line of docs/install.md, section 3, that shows whether the guard is on: the call it hands the hook, and the words after the event script."""
+    section = read("docs/install.md").split("\n## 3. Check\n")[1].split("\n## ")[0]
+    found = re.search(r"^echo '(\{.*\})' \| python3 \.specify/events\.py (.+); echo \$\?$", section, re.M)
+    assert found, "docs/install.md, section 3, has no line that hands the guard's hook a call"
+    return json.loads(found.group(1)), found.group(2).split()
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_031_the_guides_line_shows_a_guard_that_is_on_and_a_python_without_pyyaml_turns_it_off_without_a_word(tmp_path):
+    name, first, last = walk.installers()[0]
+    env = {**os.environ, "GH_CONFIG_DIR": str(tmp_path / "no-gh-sign-in"), **NO_SIGN_IN}
+    project = a_new_project(tmp_path, env)
+    done = run([*first, project, *last], tmp_path, env)
+    assert done.returncode == 0, (name, said(done))
+    call, words = the_guides_check()
+    assert call == {"tool_name": "Write", "tool_input": {"file_path": ROLES}}, call
+    assert words == the_hooks_words(project), "the guide's line gives the event script what the hook in the agent's settings gives it"
+
+    def nothing_said(done) -> bool:
+        return done.returncode == 0 and "guard" not in done.stdout + done.stderr
+
+    def in_front(module: str, body: str) -> dict:
+        """An environment in which Python finds a module of that name before the installed one."""
+        folder = tmp_path / f"in-front-{module}"
+        folder.mkdir()
+        (folder / f"{module}.py").write_text(body, encoding="utf-8")
+        return {**env, "PYTHONPATH": os.pathsep.join(part for part in (str(folder), env.get("PYTHONPATH", "")) if part)}
+
+    # Before init the guard judges nothing: the project has no kit.yml yet.
+    assert nothing_said(by_hand(project, env, call, words)), "before init has run, the line ends with 0 and says nothing"
+    the_kits_own_commands(project, "lite", env)
+
+    # On: the line says why the write is stopped and ends with 2, whether Spec Kit's own code finds the command or the event script does by itself.
+    for how, with_it in (("with the Python the tests run in", env), ("where Spec Kit cannot be imported", in_front("specify_cli", "raise ImportError('not here')\n"))):
+        done = by_hand(project, with_it, call, words)
+        assert done.returncode == 2 and "agentic path guard: " in done.stderr and ROLES in done.stderr, (how, said(done))
+
+    # A Python with no PyYAML: the guard cannot load the kit. It lets the call through, and what it says of that does not get past Spec Kit's event script.
+    without = in_front("yaml", "raise ImportError(\"No module named 'yaml'\")\n")
+    assert nothing_said(by_hand(project, without, call, words)), "with no PyYAML the line ends with 0 and says nothing"
+    alone = subprocess.run([sys.executable, str(project / ".specify" / "extensions" / "agentic-team" / "scripts" / "guard.py")], cwd=str(project), env=without,
+                           input=json.dumps(call), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert alone.returncode == 0 and "agentic path guard is not active: " in alone.stderr, said(alone)
+
+
 # ── REL-21: a published release tried where it is published ─────────────────────────────
 
 CHECK = ROOT / "scripts" / "check_release.py"
@@ -1250,8 +1465,11 @@ def test_AC_018_the_release_check_installs_each_bundle_by_name_holds_it_to_the_k
         told = of_profile(done.stdout, profile)
         for words in ("a new Spec Kit project", "the install guide gives five catalog lines", f"specify bundle install agentic-{profile}",
                       f"{parts} parts, file for file the kit's", f"the installed kit says agentic-spec-kit {version}", "the installed kit's init",
-                      f"specify bundle remove agentic-{profile}", "no part is left"):
+                      f"specify bundle remove agentic-{profile}", "no part is left",
+                      "specify extension disable agentic-team", "specify extension enable agentic-team", f"wired into the agent's settings: {GUARD}",
+                      "specify extension disable agentic-team, before the removal", "no event of the kit's is left in the agent's settings"):
             assert f"  ok   {words}\n" in told, (profile, words, told)
+        assert "  note " not in told, "the kit's own install guide has the lines, so the guard is held"
         for words in ("specify extension add agentic-mcp", "agentic-mcp, file for file the kit's", "specify extension remove agentic-mcp --force"):
             assert (f"  ok   {words}\n" in told) == (profile == "lite"), "what the guide adds by name beside a bundle is tried once, with Lite"
     assert f"Release {version} installs by name from {host.base}" in done.stdout
@@ -1438,6 +1656,88 @@ def test_AC_023_only_githubs_refusal_for_its_limit_gets_a_second_try_however_the
         False, "specify x", [f"specify x: {REFUSED}, which says nothing of the release, and the second try: exit 1: HTTP Error 404: Not Found"])
 
 
+# ── REL-30: the script holds the guard, where the guide of the kit has the lines ─────────
+
+@needs_the_stand_in
+def test_AC_028_the_release_check_says_what_it_does_not_hold_and_names_a_guard_that_is_not_wired(host, certificate, workshop, tmp_path):
+    published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    steps = ("specify extension disable agentic-team", "specify extension enable agentic-team", f"wired into the agent's settings: {GUARD}",
+             "specify extension disable agentic-team, before the removal", "no event of the kit's is left in the agent's settings")
+    off, on = (f"{' '.join(line)} " for line in (OFF, ON))
+
+    def with_a_guide(folder: str, without: tuple) -> Path:
+        """A copy of the kit whose install guide lacks some of its lines for an install by name."""
+        kit = copy_of_the_kit(tmp_path / folder)
+        shutil.copytree(ROOT / "docs", kit / "docs")
+        guide = kit / "docs" / "install.md"
+        text = guide.read_text(encoding="utf-8")
+        kept = [line for line in text.splitlines(keepends=True) if not line.startswith(without)]
+        assert len(kept) == len(text.splitlines()) - len(without), "each of those lines was in the guide once"
+        guide.write_text("".join(kept), encoding="utf-8", newline="")
+        return kit
+
+    # A guide with neither line, as at the tag v0.7.0: the script says that the guard is not held, and that is no failure.
+    done = run([sys.executable, CHECK, "--repository", host.base, "--kit", with_a_guide("as-at-the-first-tag", (off, on)), "--profile", "lite"], tmp_path, env)
+    assert done.returncode == 0, said(done)
+    told = of_profile(done.stdout, "lite")
+    assert "  note the install guide of this version has no lines that wire an extension's events into the agent's settings, so that is not held\n" in told, told
+    assert not [words for words in steps if words in told], "none of the guard's steps ran"
+    assert "  ok   7 parts, file for file the kit's\n" in told and "  ok   no part is left\n" in told and "FAIL" not in done.stdout, told
+
+    # A guide that turns the extension off and not on again: the guard is not wired, and the script names it.
+    done = run([sys.executable, CHECK, "--repository", host.base, "--kit", with_a_guide("off-and-not-on", (on,)), "--profile", "lite"], tmp_path, env)
+    assert done.returncode == 1, said(done)
+    told = of_profile(done.stdout, "lite")
+    assert f"  FAIL wired into the agent's settings: {GUARD}\n       not wired into the agent's settings: {GUARD}\n" in told, told
+    assert "  ok   specify extension disable agentic-team\n" in told and "specify extension enable" not in told, told
+    assert f"\n  lite: not wired into the agent's settings: {GUARD}" in done.stdout, done.stdout[-800:]
+    assert "  ok   no part is left\n" in told and "  ok   no event of the kit's is left in the agent's settings\n" in told, "the other steps still ran"
+
+    # A guide that turns the extension on and not off. On, as it is after the bundle, it gets no hook. Adding the MCP extension by name then wires the guard on the
+    # way, and at the removal nothing turns the extension off: the hook stays, and the script names it.
+    done = run([sys.executable, CHECK, "--repository", host.base, "--kit", with_a_guide("on-and-not-off", (off,)), "--profile", "lite"], tmp_path, env)
+    assert done.returncode == 1, said(done)
+    told = of_profile(done.stdout, "lite")
+    assert "  ok   specify extension enable agentic-team\n" in told and "specify extension disable" not in told, told
+    assert f"  FAIL wired into the agent's settings: {GUARD}\n       not wired into the agent's settings: {GUARD}\n" in told, told
+    assert f"  FAIL no event of the kit's is left in the agent's settings\n       still in the agent's settings: {GUARD}\n" in told, told
+    assert f"\n  lite: still in the agent's settings: {GUARD}" in done.stdout, done.stdout[-800:]
+    assert "  ok   no part is left\n" in told, told
+
+
+def test_AC_029_the_script_reads_the_guards_command_from_the_manifests_and_takes_it_for_wired_where_the_settings_call_it(tmp_path):
+    spec = importlib.util.spec_from_file_location("check_release", CHECK)
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+
+    for profile in PARTS_OF:
+        assert check.events_of(ROOT, profile) == [GUARD], f"{profile}: the team's guard, and no other command"
+    # A kit of its own: a bundle of two extensions, one with two events and one with none.
+    kit = tmp_path / "kit"
+    for extension, events in (("with-events", {"pre_tool_use": {"command": "speckit.b.guard"}, "session_start": {"command": "speckit.a.greet"}}), ("without", None)):
+        (kit / "extensions" / extension).mkdir(parents=True)
+        (kit / "extensions" / extension / "extension.yml").write_text(yaml.safe_dump({"extension": {"id": extension}, **({"events": events} if events else {})}), encoding="utf-8")
+    (kit / "bundles" / "lite").mkdir(parents=True)
+    (kit / "bundles" / "lite" / "bundle.yml").write_text(yaml.safe_dump({"provides": {"extensions": [{"id": "with-events"}, {"id": "without"}]}}), encoding="utf-8")
+    assert check.events_of(kit, "lite") == ["speckit.a.greet", "speckit.b.guard"]
+
+    project, other = tmp_path / "project", "speckit.other.command"
+    settings, dispatcher = project / ".claude" / "settings.json", project / ".specify" / "events.py"
+    assert (check.SETTINGS, check.DISPATCHER) == (Path(".claude") / "settings.json", Path(".specify") / "events.py")
+    assert check.named_in_settings(project, [GUARD]) == [] and check.wired(project, [GUARD]) == [], "no settings"
+    settings.parent.mkdir(parents=True)
+    hook = {"type": "command", "command": f'python3 "${{CLAUDE_PROJECT_DIR}}/.specify/events.py" {GUARD} pre_tool_use 60', "__speckit_event__": True}
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}), encoding="utf-8")
+    assert check.named_in_settings(project, [GUARD, other]) == [GUARD], "the settings name the guard, and not the other command"
+    assert check.wired(project, [GUARD, other]) == [], "named, and the script that the settings call is not there"
+    dispatcher.parent.mkdir(parents=True)
+    dispatcher.write_text("", encoding="utf-8")
+    assert check.wired(project, [GUARD, other]) == [GUARD]
+    settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls:*)"]}}), encoding="utf-8")
+    assert check.named_in_settings(project, [GUARD]) == [] and check.wired(project, [GUARD]) == [], "settings of the project's own, with no hook of the kit's"
+
+
 # ── REL-22: the workflow that runs it on each system ────────────────────────────────
 
 def test_AC_019_the_release_check_workflow_reads_only_and_runs_the_script_on_three_systems_with_two_spec_kits():
@@ -1493,13 +1793,16 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
                   "The owner started it again that day at 22:01 UTC, on the commit that has that change (run 49169764767): all six jobs passed, on Linux, Windows and "
                   "macOS, each with Spec Kit 1.4.3 and with 1.5.0.",
                   "The kit's tests run the script against the stand-in.",
-                  "- **The kit can be taken out of a project again, and that was tried on new projects alone** (`docs/remove.md`, REL-19, REL-20).",
+                  "- **The kit can be taken out of a project again, and that was tried on new projects and on one that had worked a spec** (`docs/remove.md`, REL-19, "
+                  "REL-20, REL-28).",
                   "After an install by name one command removes a bundle's parts, and five more take the catalogs out of the project's lists; "
                   "after the install script each part goes by its own command.",
                   "No file that the project had before the install is touched.",
                   "of it the pipeline's file has to be deleted by hand: it calls a script that is gone",
                   "No command of the kit removes anything.",
-                  "Tried on Linux on 2026-12-13, with Spec Kit 1.5.0 and 1.4.3, and by the kit's tests; never on a project that had worked specs through the kit.",
+                  "Tried on Linux on 2026-12-13, with Spec Kit 1.5.0 and 1.4.3, and by the kit's tests. On 2026-12-14 it was tried on a project that had worked a spec to its "
+                  "first gate, set up by the script and by name: no part was left, and the 31 files that the project had written were as they had been; a test now does "
+                  "the same after the install script. Not tried: a project with a long history, with several specs, gates that people approved and a pipeline that ran.",
                   "- **The kit is in none of upstream's community catalogs.** Asking for that is the owner's. Upstream's guide for a listing, read on 2026-12-13, "
                   "asks for a bundle's file under the name `<id>-<version>.zip`",
                   "release 0.7.0 has the same two files as `bundle-<id>-<version>.zip`"):
@@ -1510,7 +1813,8 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
     for words in ("- **On Linux, on 2026-12-13, with Spec Kit 1.5.0 and 1.4.3.**", "Each time no file of the new project was changed or gone",
                   "The kit's pipeline runs those tests on Linux, Windows and macOS. They first ran on Windows and on macOS on 2026-12-13, in the run of pull request 21, "
                   "and passed; in that run `install.ps1` set up the Regulated profile with the HIPAA pack for the first time. The pipeline's page on GitHub has the runs since.",
-                  "- **Not tried.** A project that has worked specs through the kit", "A project with catalogs of its own beside the kit's.",
+                  "- **Not tried.** A project with a long history: several specs, gates that people approved, a pipeline that ran.",
+                  "A project with catalogs of its own beside the kit's.",
                   "`specify bundle remove` ends with 1 and says that the bundle is not installed",
                   "The number is 0 where the kit's catalog is the only one the project added.",
                   "After an install by name, four cache folders still hold the copies it made of the kit's catalogs",
@@ -1642,3 +1946,113 @@ def test_AC_025_the_documents_say_that_the_second_run_passed_in_all_six_jobs_and
     for rel, text in (("docs/limits.md", limits), ("docs/install.md", guide), ("README.md", readme), ("the head of release-check.yml", head)):
         for gone in ("had still to pass", "had the script's second try yet"):
             assert gone not in text, f"{rel} still says: {gone}"
+
+
+# ── REL-29, REL-31: the documents ───────────────────────────────────────────────────────
+
+def test_AC_030_the_documents_give_the_guards_lines_and_say_what_was_tried_on_a_worked_project():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    lines = by_name_lines()
+    bundle, mcp = ["specify", "bundle", "install", "agentic-lite"], ["specify", "extension", "add", "agentic-mcp"]
+    assert lines[lines.index(bundle):] == [bundle, OFF, ON, mcp], "off and on again, after the bundle's line and before the MCP extension's"
+    assert removal_lines("After an install by name")[0] == OFF, "the removal after an install by name begins by turning the team extension off"
+
+    guide, limits, remove, upgrade = (flat(read(rel)) for rel in ("docs/install.md", "docs/limits.md", REMOVE, "docs/upgrade.md"))
+    by_name = guide.split("### Install by name")[1].split(" ## 2. Configure")[0]
+    for words in ("- **The two lines after the bundle's wire the path guard.** The agent team's guard is a command that the coding agent's runtime runs before each tool "
+                  "call: it blocks a file write outside the work in progress.",
+                  "Spec Kit writes such an event into the agent's settings when an extension is added, and a bundle's install leaves that out: after `specify bundle "
+                  "install` alone, `.claude/settings.json` has no hook for the guard, and neither Spec Kit nor the kit's `doctor` says so.",
+                  "Turned off and on again, the extension gets its hook, and `.specify/events.py`, which the hook calls; Spec Kit changes one list of its own beside "
+                  "them, and nothing else.",
+                  "After the install script the hook is there, since the script adds each extension by itself.",
+                  "Seen on 2026-12-14 on Linux, with Spec Kit 1.5.0 and 1.4.3, for Claude Code alone."):
+        assert words in by_name, f"docs/install.md, on installing by name, does not say: {words}"
+
+    released = limits.split("## A release that installs by name")[1].split(" ## ")[0]
+    for words in ("- **After a bundle's install the agent team's path guard is not wired until the extension is turned off and on, and a bundle's removal leaves its hook** "
+                  "(REL-29 to REL-31).",
+                  "Spec Kit 1.4.3 and 1.5.0 write an extension's events into the coding agent's settings after `specify extension add`, `remove`, `enable`, `disable` and "
+                  "`update`, after `specify init`, and in `specify integration upgrade`; nothing in their code for bundles does.",
+                  "So after `specify bundle install` alone the guard's hook is not in `.claude/settings.json`, and nothing says so: the install ends with 0, and the kit's "
+                  "`doctor` does not look at the agent's settings.",
+                  "A write outside the work in progress is then caught at hand-off and in CI, after it was made.",
+                  "The install guide's two lines after the bundle's write the hook, and the removal guide's first line takes it out; without that line a bundle's removal "
+                  "leaves a hook that calls a command that is gone, which ends with 0 and blocks nothing.",
+                  "Seen on 2026-12-14 on Linux, with both Spec Kit releases, against release 0.7.0 on GitHub, and for Claude Code alone: no other integration was tried, "
+                  "and an update of a bundle was not.",
+                  "The install guide at the tag `v0.7.0` has no such lines, and the README that each bundle carries says nothing of it; a project that installed release "
+                  "0.7.0 gets the guard by the same two lines.",
+                  "`scripts/check_release.py` holds it for a release whose guide has the lines.",
+                  "It is upstream's to change: a bundle's install and removal could refresh the events as an extension's do. On 2026-12-14, when this was written, nobody "
+                  "had told upstream.",
+                  "- **The kit can be taken out of a project again, and that was tried on new projects and on one that had worked a spec** (`docs/remove.md`, REL-19, "
+                  "REL-20, REL-28)."):
+        assert words in released, f"docs/limits.md, on the release that installs by name, does not say: {words}"
+    assert ("is caught at hand-off and in CI, after it was made. After an install by name the guard is wired by two lines of the install guide, and not by the bundle's "
+            'install ("A release that installs by name", below).') in limits, "the limits' point on the path guard does not send the reader to the lines"
+
+    for words in ("One command removes what the bundle brought. The line before it takes out what Spec Kit wired for the agent team's path guard.",
+                  "Without the first line, `specify bundle remove` leaves a hook in `.claude/settings.json` that calls the guard, and `.specify/events.py`. That hook then "
+                  "runs before every tool call, finds no command and ends with 0: it blocks nothing, and it stays.",
+                  "`specify integration upgrade` with the name of the project's integration takes it out afterwards. Where Spec Kit made the settings file and it was "
+                  "changed since, that command stops and names `--force`: with it the hook went as well, and by Spec Kit's words it overwrites the integration's files "
+                  "that were changed, so look first at what else you changed. Keys of your own in those settings stayed each time.",
+                  "The hook for the path guard in `.claude/settings.json`, and `.specify/events.py`, are Spec Kit's as well: it writes them for the extension and takes them "
+                  "out with it, and it keeps what else the settings hold.",
+                  "- **On Linux, on 2026-12-14, on a project that had worked a spec.** Four projects with the Lite profile, set up by the install script and by name from "
+                  "release 0.7.0 on GitHub, each with Spec Kit 1.5.0 and 1.4.3.",
+                  "After the lines of section 1 no part was left, no file was added, and the 31 files that the project had written, or the kit had written for it, were as "
+                  "they had been. A test now does the same after the install script.",
+                  "- **Not tried.** A project with a long history: several specs, gates that people approved, a pipeline that ran."):
+        assert words in remove, f"{REMOVE} does not say: {words}"
+    assert ("After an update of a bundle, turn the team extension off and on once more, `specify extension disable agentic-team` and then `specify extension enable "
+            "agentic-team`, as after the install: by Spec Kit's code a bundle's update leaves the agent's events as they were (`docs/install.md`, \"Install by name\"). "
+            "That was not tried.") in upgrade, "docs/upgrade.md does not name the two lines for after an update"
+
+    # What the trial of 2026-12-14 put out of date: no document says that no worked project was tried.
+    for rel, text in (("docs/limits.md", limits), (REMOVE, remove)):
+        for gone in ("never on a project that had worked specs", "tried on new projects alone", "A project that has worked specs through the kit",
+                     "every trial removed the kit from a project that had just been set up"):
+            assert gone not in text, f"{rel} still says: {gone}"
+
+
+# ── REL-32: the documents ───────────────────────────────────────────────────────────────
+
+def test_AC_032_the_documents_say_how_to_see_that_the_guard_is_on_and_what_turns_it_off():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    call, words = the_guides_check()
+    assert (call, words) == ({"tool_name": "Write", "tool_input": {"file_path": ROLES}}, [GUARD, "pre_tool_use", "60"])
+    guide, limits = flat(read("docs/install.md")), flat(read("docs/limits.md"))
+    check = guide.split("## 3. Check")[1].split(" ## 4. ")[0]
+    for words in ("To see that the path guard is on, hand its hook a call that it has to stop. From the project's root, once `init` has run, in bash or another POSIX "
+                  "shell, with the `python3` that your coding agent's runtime finds:",
+                  "Where the guard is on, the line says `agentic path guard:` and why the write is stopped, and ends with 2.",
+                  "Where it ends with 0, the guard stops nothing, and there are three such cases. Before `init` has run, the guard judges nothing until the project has "
+                  "its `kit.yml`. Where that `python3` has no PyYAML, the guard cannot load the kit and lets every call through. In both the line says nothing.",
+                  "Where a hook is left of an extension that is gone (`docs/remove.md`), the line says `Event command 'speckit.agentic-team.guard' not found` if that "
+                  "`python3` can import Spec Kit, and nothing if it cannot.",
+                  "Where no hook was written, as after `specify bundle install` alone, there is no `.specify/events.py`: `python3` says that it cannot open the file, and "
+                  "ends with 2 as well, so read the words.",
+                  "The line is the hook's own command, as Spec Kit 1.4.3 and 1.5.0 write it for Claude Code; it was run on Linux on 2026-12-14, and no coding agent's "
+                  "runtime has run the hook yet."):
+        assert words in check, f"docs/install.md, section 3, does not say: {words}"
+    start = guide.split("## Before you start")[1].split(" ## 1. ")[0]
+    assert ("The path guard's hook starts `python3`, as Spec Kit writes it for Claude Code: that Python needs PyYAML as well, or the guard lets every call through and "
+            "says nothing. Section 3 has a line that shows whether the guard is on.") in start, "docs/install.md, before the start, does not name the hook's Python"
+    by_name = guide.split("### Install by name")[1].split(" ## 2. Configure")[0]
+    assert ("Run by hand there, the hook stopped a write to `.specify/agentic/roles.yml`; no coding agent's runtime has run the guard yet (`docs/limits.md`). "
+            "Section 3 has the line that shows whether it is on.") in by_name, "docs/install.md, on installing by name, does not say what the hook did by hand"
+
+    assert ("The hook starts `python3`, as Spec Kit writes it: where that Python has no PyYAML, the guard cannot load the kit and lets every call through, and what it "
+            "says of that is lost, since Spec Kit's event script passes a command's words on only when the command ends with another code than 0. Seen on 2026-12-14 on "
+            "Linux, with Spec Kit 1.4.3 and 1.5.0; `docs/install.md`, section 3, has a line that shows whether the guard is on.") in limits, \
+        "docs/limits.md, at the path guard's point, does not say what a python3 without PyYAML means"
+    released = limits.split("## A release that installs by name")[1].split(" ## ")[0]
+    assert ("Run by hand there, with a call of the Write tool as its input, the hook that the two lines write stopped a write to `.specify/agentic/roles.yml` and let "
+            "one under `src/` through, and a test does the same; no coding agent's runtime has run it.") in released, \
+        "docs/limits.md, on the release that installs by name, does not say what the hook did by hand"

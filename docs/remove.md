@@ -10,12 +10,15 @@ How they go depends on how they came (`docs/install.md`).
 
 ### After an install by name
 
-One command removes what the bundle brought.
+One command removes what the bundle brought. The line before it takes out what Spec Kit wired for the agent team's path guard.
 
 ```bash
+specify extension disable agentic-team          # first: it takes the path guard's hook out of the agent's settings, where a bundle's removal leaves it
 specify bundle remove agentic-lite              # or agentic-standard, or agentic-regulated
 specify extension remove agentic-mcp --force    # the MCP server, where you added it: no bundle brings it
 ```
+
+Without the first line, `specify bundle remove` leaves a hook in `.claude/settings.json` that calls the guard, and `.specify/events.py`. That hook then runs before every tool call, finds no command and ends with 0: it blocks nothing, and it stays. `specify integration upgrade` with the name of the project's integration takes it out afterwards. Where Spec Kit made the settings file and it was changed since, that command stops and names `--force`: with it the hook went as well, and by Spec Kit's words it overwrites the integration's files that were changed, so look first at what else you changed. Keys of your own in those settings stayed each time.
 
 ### After the install script
 
@@ -64,7 +67,7 @@ Spec Kit removes what it installed and nothing else. What `init` and `team init`
 | The project's settings and records | `.specify/agentic/`: `kit.yml`, `roles.yml`, the constitution's map, the agents' specs, and what the project recorded there since, the audit log among it | Yours to keep or delete. It is the project's record of who approved what, and git keeps it in its history either way |
 | A line for git | `.specify/extensions/.gitignore`, from the install script | Harmless |
 
-Spec Kit keeps lists, caches and locks of its own under `.specify/`. After an install by name, four cache folders still hold the copies it made of the kit's catalogs: `.specify/extensions/.cache`, `.specify/presets/.cache`, `.specify/workflows/.cache` and `.specify/workflows/steps/.cache`. Nothing in them is installed, and they can be deleted. Nothing else of Spec Kit's names the kit once the lines of section 1 have run.
+Spec Kit keeps lists, caches and locks of its own under `.specify/`. After an install by name, four cache folders still hold the copies it made of the kit's catalogs: `.specify/extensions/.cache`, `.specify/presets/.cache`, `.specify/workflows/.cache` and `.specify/workflows/steps/.cache`. Nothing in them is installed, and they can be deleted. Nothing else of Spec Kit's names the kit once the lines of section 1 have run. The hook for the path guard in `.claude/settings.json`, and `.specify/events.py`, are Spec Kit's as well: it writes them for the extension and takes them out with it, and it keeps what else the settings hold.
 
 The specs under `specs/` are the project's and stay.
 
@@ -78,4 +81,5 @@ The specs under `specs/` are the project's and stay.
 
 - **On Linux, on 2026-12-13, with Spec Kit 1.5.0 and 1.4.3.** After an install by name from release 0.7.0 on GitHub: each of the three bundles removed with one command; and the Lite bundle with the MCP extension added and `init` and `team init` run, then the five catalogs taken out. After the install script: Lite, Standard and Regulated, part by part. Each time no file of the new project was changed or gone, and what was left is what section 2 names.
 - **By the kit's tests.** `tests/test_release_by_name.py` runs the lines of section 1: after an install by name from a stand-in for GitHub's release host, and after each install script the system can run. The kit's pipeline runs those tests on Linux, Windows and macOS. They first ran on Windows and on macOS on 2026-12-13, in the run of pull request 21, and passed; in that run `install.ps1` set up the Regulated profile with the HIPAA pack for the first time. The pipeline's page on GitHub has the runs since.
-- **Not tried.** A project that has worked specs through the kit: every trial removed the kit from a project that had just been set up. A project with catalogs of its own beside the kit's. The Azure Pipelines and GitLab CI files.
+- **On Linux, on 2026-12-14, on a project that had worked a spec.** Four projects with the Lite profile, set up by the install script and by name from release 0.7.0 on GitHub, each with Spec Kit 1.5.0 and 1.4.3. In each, `init` and `team init` ran, and the installed kit worked one spec to its first gate: the gate board, the gate's line, a brief, the trace, a decision and an audit entry, all committed. After the lines of section 1 no part was left, no file was added, and the 31 files that the project had written, or the kit had written for it, were as they had been. A test now does the same after the install script.
+- **Not tried.** A project with a long history: several specs, gates that people approved, a pipeline that ran. A project with catalogs of its own beside the kit's. The Azure Pipelines and GitLab CI files.
