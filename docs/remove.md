@@ -18,7 +18,9 @@ specify bundle remove agentic-lite              # or agentic-standard, or agenti
 specify extension remove agentic-mcp --force    # the MCP server, where you added it: no bundle brings it
 ```
 
-Without the first line, `specify bundle remove` leaves a hook in `.claude/settings.json` that calls the guard, and `.specify/events.py`. That hook then runs before every tool call, finds no command and ends with 0: it blocks nothing, and it stays. `specify integration upgrade` with the name of the project's integration takes it out afterwards. Where Spec Kit made the settings file and it was changed since, that command stops and names `--force`: with it the hook went as well, and by Spec Kit's words it overwrites the integration's files that were changed, so look first at what else you changed. Keys of your own in those settings stayed each time.
+Without the first line, `specify bundle remove` leaves a hook in `.claude/settings.json` that calls the guard, and `.specify/events.py`. That hook then runs before every tool call, finds no command and ends with 0: it blocks nothing, and it stays. `specify integration upgrade` with the name of the project's integration takes it out afterwards. Where Spec Kit made the settings file and it was changed since, that command stops and names `--force`: with it the hook went as well, and by Spec Kit's words it overwrites the integration's files that were changed, so look first at what else you changed. Keys of your own in those settings stayed each time. For GitHub Copilot the hook is in `.github/hooks/speckit.json`, and the same holds: the first line takes it out, and a bundle's removal leaves it.
+
+A hook needs `.specify/events.py`. Where `.specify/` is deleted by hand and a hook is left, the hook cannot open that script and ends with 2, which Claude Code and Copilot both take for a refusal, by their references: every tool call is then refused. Take the hook out first, with the line above, or delete it with the folder: the entry in `.claude/settings.json` that names `speckit.agentic-team.guard`, or the file `.github/hooks/speckit.json`.
 
 ### After the install script
 

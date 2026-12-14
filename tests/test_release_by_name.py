@@ -24,6 +24,7 @@ import hashlib
 import http.server
 import importlib.util
 import inspect
+import io
 import json
 import os
 import re
@@ -47,6 +48,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import test_install_walk as walk  # noqa: E402  (the newcomer's walk, and how to run a command)
 import test_releases as before    # noqa: E402  (what each profile installs, and an archive of the kit's files)
+import test_team as team          # noqa: E402  (the fixture with the agent team and a spec with a task list)
 
 run, said = walk.run, walk.said
 
@@ -540,10 +542,10 @@ def by_name_lines() -> list[list[str]]:
     return [shlex.split(line.split("  #")[0]) for line in section.group(1).splitlines() if line.startswith("specify ")]
 
 
-def a_new_project(tmp: Path, env: dict) -> Path:
-    """A new Spec Kit project, with nothing of the kit in it."""
+def a_new_project(tmp: Path, env: dict, integration: str = "claude") -> Path:
+    """A new Spec Kit project, with nothing of the kit in it, set up for one coding agent."""
     tmp.mkdir(parents=True, exist_ok=True)
-    done = run(["specify", "init", "shop", "--integration", "claude", "--non-interactive", "--ignore-agent-tools"], tmp, env)
+    done = run(["specify", "init", "shop", "--integration", integration, "--non-interactive", "--ignore-agent-tools"], tmp, env)
     assert done.returncode == 0, said(done)
     return tmp / "shop"
 
@@ -1494,6 +1496,193 @@ def test_AC_033_with_a_venv_in_the_project_the_hook_starts_that_python_by_a_path
         assert ends == {project.name: 2, "src": 127}, ends
 
 
+# ── REL-37: the guard where the project's integration is GitHub Copilot ─────────────────
+
+COPILOT_HOOKS = ".github/hooks/speckit.json"   # where Spec Kit writes an extension's events for GitHub Copilot
+
+
+def copilots_hook(project: Path) -> dict:
+    """The guard's entry among the hooks that Spec Kit writes for GitHub Copilot."""
+    hooks = json.loads((project / COPILOT_HOOKS).read_text(encoding="utf-8"))
+    entries = [entry for entry in hooks["hooks"]["preToolUse"] if GUARD in entry.get("bash", "")]
+    assert len(entries) == 1, hooks
+    return entries[0]
+
+
+def as_copilot_hands_it(project: Path, tool: str, path: str, as_text: bool = True, **more) -> dict:
+    """A tool call under the names that GitHub's reference gives a `preToolUse` hook: the tool, and its arguments. The reference leaves the form of the
+    arguments open, and an earlier page of GitHub's had them as JSON in a string, with a file's path under `path`: so both forms, and that name."""
+    arguments = {"path": path, "file_text": "x"}
+    return {"sessionId": "a-session", "timestamp": 1765695000000, "cwd": str(project), "toolName": tool,
+            "toolArgs": json.dumps(arguments) if as_text else arguments, **more}
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_035_for_github_copilot_spec_kit_writes_the_guards_hook_and_run_by_hand_it_stops_a_write(tmp_path):
+    name, first, last = walk.installers()[0]
+    env = {**os.environ, "GH_CONFIG_DIR": str(tmp_path / "no-gh-sign-in"), **NO_SIGN_IN}
+    project = a_new_project(tmp_path, env, integration="copilot")
+    done = run([*first, project, *last], tmp_path, env)
+    assert done.returncode == 0, (name, said(done))
+    the_kits_own_commands(project, "lite", env)
+
+    # Spec Kit writes the event among Copilot's own hooks, with a command for each of its two shells, and nothing for Claude Code.
+    entry = copilots_hook(project)
+    assert entry["type"] == "command" and not (project / ".claude" / "settings.json").exists(), entry
+    words = entry["bash"].split()
+    assert words[:2] == ["python3", ".specify/events.py"] and words[2:] == the_guides_check()[1], "the bash command is the line of docs/install.md, section 3"
+    assert entry["powershell"].startswith("& 'python' '.specify/events.py' ") and GUARD in entry["powershell"], entry["powershell"]
+
+    # Run by hand with a call as Copilot hands one to a hook, the guard stops a write to roles.yml and lets one under src/ through.
+    for as_text in (True, False):
+        done = by_hand(project, env, as_copilot_hands_it(project, "edit", ROLES, as_text), words[2:])
+        assert done.returncode == 2 and "agentic path guard: " in done.stderr and ROLES in done.stderr, (as_text, said(done))
+        done = by_hand(project, env, as_copilot_hands_it(project, "create", "src/app.py", as_text), words[2:])
+        assert done.returncode == 0 and "agentic path guard" not in done.stdout + done.stderr, (as_text, said(done))
+
+    # The bash command as a shell starts it. It names the event script from the folder it starts in, and Python by the path: in src/ it ends with 2 as
+    # well, for another reason, and with no python3 it ends with 127. By GitHub's reference Copilot refuses the call for each code but 0.
+    bash = walk.bash_program()
+    if os.name != "nt" and bash:
+        (project / "src").mkdir()
+        this_python, no_python = tmp_path / "this-python", tmp_path / "no-python"
+        this_python.mkdir(), no_python.mkdir()
+        (this_python / "python3").write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n', encoding="utf-8", newline="\n")
+        (this_python / "python3").chmod(0o755)
+        with_it = f"{this_python}{os.pathsep}{env['PATH']}"
+        ends = {}
+        for case, folder, path in (("the root", project, with_it), ("src", project / "src", with_it), ("no python3", project, str(no_python))):
+            started = subprocess.run([bash, "-c", entry["bash"]], cwd=str(folder), env={**env, "PATH": path}, input=json.dumps(as_copilot_hands_it(project, "edit", ROLES)),
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace")
+            ends[case] = (started.returncode, "agentic path guard: " in started.stderr, "can't open file" in started.stderr)
+        assert ends == {"the root": (2, True, False), "src": (2, False, True), "no python3": (127, False, False)}, ends
+
+    # The removal guide's lines for an install script take the hook out with the team extension.
+    for line in lines_after_the_script("lite"):
+        done = run(line, project, env)
+        assert done.returncode == 0, (line, said(done))
+    assert not (project / COPILOT_HOOKS).exists() and not (project / ".specify" / "events.py").exists(), "the hook and the script it starts went with the extension"
+
+
+@needs_the_stand_in
+def test_AC_036_for_github_copilot_the_two_lines_write_the_hook_after_a_bundle_and_a_bundles_removal_leaves_it(host, certificate, workshop, tmp_path):
+    published(host, ROOT, workshop / "for-the-stand-in")
+    env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+    install, remove = ["specify", "bundle", "install", "agentic-lite"], ["specify", "bundle", "remove", "agentic-lite"]
+    dispatcher = Path(".specify") / "events.py"
+
+    def ran(line: list, project: Path) -> None:
+        done = run(line, project, env)
+        assert done.returncode == 0, (line, said(done))
+
+    project = a_new_project(tmp_path / "for-copilot", env, integration="copilot")
+    add_the_catalogs(project, host, env)
+    ran(install, project)
+    assert not (project / COPILOT_HOOKS).exists() and not (project / dispatcher).exists(), "a bundle's install wired the guard: if Spec Kit now does that, the two lines can go"
+    before_them = state_of(project)
+    ran(OFF, project)
+    ran(ON, project)
+    assert copilots_hook(project) and (project / dispatcher).is_file()
+    now = state_of(project)
+    assert sorted(file for file in set(before_them) | set(now) if before_them.get(file) != now.get(file)) == [
+        COPILOT_HOOKS, ".specify/events.py", ".specify/integrations/copilot.manifest.json"], "the hook, the script it starts and one list of Spec Kit's"
+
+    # The removal's first line takes the hook out. Without it a bundle's removal leaves the hook, which then finds no command and ends with 0.
+    ran(OFF, project)
+    assert not (project / COPILOT_HOOKS).exists() and not (project / dispatcher).exists()
+    ran(ON, project)
+    ran(remove, project)
+    assert (project / dispatcher).is_file(), "a bundle's removal took the hook out: if Spec Kit now does that, the removal's first line can go"
+    left = by_hand(project, env, as_copilot_hands_it(project, "edit", "src/app.py"), copilots_hook(project)["bash"].split()[2:])
+    assert left.returncode == 0 and "agentic path guard" not in left.stdout + left.stderr, said(left)
+
+
+def test_AC_037_the_guard_holds_a_call_shaped_as_copilots_to_the_work_in_progress_and_reads_no_agent_from_it(tmp_path, monkeypatch, capsys):
+    root = team.a_team_project(tmp_path)
+    work, ctx = team.work, team.ctx
+    work.create_from_tasks(ctx(root), team.SPEC)
+    work.claim(ctx(root), team.SPEC, "T001", team.IMPL)
+    held, another = "packages/shared-lib/src/index.js", "services/orders/src/index.js"   # the file of the implementer's task, and one of a task nobody holds
+
+    # The work in progress and the files that only people and kit commands write, for Copilot's two tools that write a file.
+    for tool in ("edit", "create"):
+        for as_text in (True, False):
+            assert work.guard(root, as_copilot_hands_it(root, tool, held, as_text)) == (True, ""), (tool, as_text)
+            allowed, why = work.guard(root, as_copilot_hands_it(root, tool, another, as_text))
+            assert not allowed and "outside the declared paths of the work in progress" in why, (tool, as_text, why)
+            allowed, why = work.guard(root, as_copilot_hands_it(root, tool, ROLES, as_text))
+            assert not allowed and "never by an agent's file tools" in why, (tool, as_text, why)
+    for tool in ("view", "bash", "powershell"):   # a tool that reads, and a shell, are not judged
+        assert work.guard(root, as_copilot_hands_it(root, tool, another)) == (True, ""), tool
+
+    # The agent. Claude Code names it under agent_type, and the guard holds the verifier to its own paths. By GitHub's reference Copilot names it
+    # under agentType in this form of call, and the guard does not read that: release 0.7.0 holds no agent to its own paths there.
+    allowed, why = work.guard(root, as_copilot_hands_it(root, "edit", held, agent_type=team.VERIFIER))
+    assert not allowed and f"{team.VERIFIER} may not write {held}" in why, why
+    assert work.guard(root, as_copilot_hands_it(root, "edit", held, agentType=team.VERIFIER)) == (True, ""), \
+        "the guard now reads the agent as Copilot names it: docs/limits.md and docs/adapters/agent-runtime.md say that it does not"
+
+    # A guard that fails. It stops Claude Code's write and says so; Copilot's goes through, since the tool's name is then looked for under tool_name alone.
+    (root / ".specify" / "agentic" / "kit.yml").write_text("profile: [not closed\n", encoding="utf-8", newline="\n")
+    ends = {}
+    for runtime, call in (("Claude Code", {"tool_name": "Write", "tool_input": {"file_path": "README.md"}, "cwd": str(root)}),
+                          ("Copilot", as_copilot_hands_it(root, "create", "README.md"))):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(call)))
+        ends[runtime] = (team.cli(root, "guard"), "agentic path guard failed and blocked this write" in capsys.readouterr().err)
+    assert ends == {"Claude Code": (2, True), "Copilot": (0, False)}, \
+        f"{ends}: if the guard now stops Copilot's write where it fails, docs/limits.md and docs/adapters/agent-runtime.md say that it does not"
+
+
+# ── REL-38: a bundle's update leaves the hook as it was ─────────────────────────────────
+
+@needs_the_stand_in
+def test_AC_038_a_bundles_update_leaves_the_guards_hook_as_it_was_wired_or_not(certificate, tmp_path):
+    host = Host(*certificate)   # a host of its own: its newest release changes under the projects
+    try:
+        version = published(host, ROOT, tmp_path / "first")
+        env = reaching_the_stand_in_alone(certificate[0], tmp_path)
+        projects = {}
+        for wired in (True, False):
+            project = a_project_with_the_catalogs(tmp_path / ("wired" if wired else "not-wired"), host, env)
+            done = run(["specify", "bundle", "install", "agentic-lite"], project, env)
+            assert done.returncode == 0, said(done)
+            for line in ((OFF, ON) if wired else ()):
+                done = run(line, project, env)
+                assert done.returncode == 0, (line, said(done))
+            the_kits_own_commands(project, "lite", env)
+            assert the_guards_hook(project) is wired
+            projects[wired] = project
+
+        newer = kit_version().rsplit(".", 1)[0] + f".{int(kit_version().rsplit('.', 1)[1]) + 1}"
+        kit = copy_of_the_kit(tmp_path)
+        done = run([sys.executable, kit / "scripts" / "set_version.py", newer], kit)
+        assert done.returncode == 0, said(done)
+        assert published(host, kit, tmp_path / "second") == newer != version
+        call, words = the_guides_check()
+        for wired, project in projects.items():
+            the_hook = {file: sha256(project / file) for file in (".claude/settings.json", ".specify/events.py") if (project / file).is_file()}
+            assert len(the_hook) == (2 if wired else 0), the_hook
+            for cache in CACHES:
+                shutil.rmtree(project / cache)
+            done = run(["specify", "bundle", "update", "agentic-lite"], project, env)
+            assert done.returncode == 0, said(done)
+            done = run([sys.executable, walk.KIT, "--version"], project, env)
+            assert done.returncode == 0 and done.stdout.strip() == f"agentic-spec-kit {newer}", said(done)
+            assert {file: sha256(project / file) for file in (".claude/settings.json", ".specify/events.py") if (project / file).is_file()} == the_hook, \
+                "the update wrote or changed the hook: if Spec Kit now refreshes the events there, docs/upgrade.md says too little"
+            if wired:   # the hook that was there starts the newer guard
+                done = by_hand(project, env, call, words)
+                assert done.returncode == 2 and "agentic path guard: " in done.stderr, said(done)
+            else:       # the two lines are still to run, and still write the hook
+                for line in (OFF, ON):
+                    done = run(line, project, env)
+                    assert done.returncode == 0, (line, said(done))
+                assert the_guards_hook(project)
+    finally:
+        host.stop()
+
+
 # ── REL-21: a published release tried where it is published ─────────────────────────────
 
 CHECK = ROOT / "scripts" / "check_release.py"
@@ -2023,7 +2212,7 @@ def test_AC_030_the_documents_give_the_guards_lines_and_say_what_was_tried_on_a_
                   "Turned off and on again, the extension gets its hook, and `.specify/events.py`, which the hook calls; Spec Kit changes one list of its own beside "
                   "them, and nothing else.",
                   "After the install script the hook is there, since the script adds each extension by itself.",
-                  "Seen on 2026-12-14 on Linux, with Spec Kit 1.5.0 and 1.4.3, for Claude Code alone."):
+                  "Seen on 2026-12-14 on Linux, with Spec Kit 1.5.0 and 1.4.3, for Claude Code."):
         assert words in by_name, f"docs/install.md, on installing by name, does not say: {words}"
 
     released = limits.split("## A release that installs by name")[1].split(" ## ")[0]
@@ -2036,8 +2225,7 @@ def test_AC_030_the_documents_give_the_guards_lines_and_say_what_was_tried_on_a_
                   "A write outside the work in progress is then caught at hand-off and in CI, after it was made.",
                   "The install guide's two lines after the bundle's write the hook, and the removal guide's first line takes it out; without that line a bundle's removal "
                   "leaves a hook that calls a command that is gone, which ends with 0 and blocks nothing.",
-                  "Seen on 2026-12-14 on Linux, with both Spec Kit releases, against release 0.7.0 on GitHub, and for Claude Code alone: no other integration was tried, "
-                  "and an update of a bundle was not.",
+                  "Seen on 2026-12-14 on Linux, with both Spec Kit releases, against release 0.7.0 on GitHub, and for Claude Code.",
                   "The install guide at the tag `v0.7.0` has no such lines, and the README that each bundle carries says nothing of it; a project that installed release "
                   "0.7.0 gets the guard by the same two lines.",
                   "`scripts/check_release.py` holds it for a release whose guide has the lines.",
@@ -2063,9 +2251,7 @@ def test_AC_030_the_documents_give_the_guards_lines_and_say_what_was_tried_on_a_
                   "they had been. A test now does the same after the install script.",
                   "- **Not tried.** A project with a long history: several specs, gates that people approved, a pipeline that ran."):
         assert words in remove, f"{REMOVE} does not say: {words}"
-    assert ("After an update of a bundle, turn the team extension off and on once more, `specify extension disable agentic-team` and then `specify extension enable "
-            "agentic-team`, as after the install: by Spec Kit's code a bundle's update leaves the agent's events as they were (`docs/install.md`, \"Install by name\"). "
-            "That was not tried.") in upgrade, "docs/upgrade.md does not name the two lines for after an update"
+    assert "`specify extension disable agentic-team`, then `specify extension enable agentic-team`" in upgrade, "docs/upgrade.md does not name the two lines"
 
     # What the trial of 2026-12-14 put out of date: no document says that no worked project was tried.
     for rel, text in (("docs/limits.md", limits), (REMOVE, remove)):
@@ -2148,3 +2334,84 @@ def test_AC_034_the_documents_say_which_python_the_hook_starts_and_that_the_test
         for gone in ("starts `python3`, as Spec Kit writes it", "with the `python3` that your coding agent's runtime finds", "Where that `python3` has no PyYAML",
                      "if that `python3` can import Spec Kit"):
             assert gone not in text, f"{rel} still says: {gone}"
+
+
+# ── REL-36, REL-38, REL-39: the documents ───────────────────────────────────────────────
+
+def test_AC_039_the_documents_say_what_spec_kit_writes_for_github_copilot_and_what_a_bundles_update_leaves():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    adapters, guide, limits, remove, upgrade = (flat(read(rel)) for rel in ("docs/adapters/agent-runtime.md", "docs/install.md", "docs/limits.md", REMOVE, "docs/upgrade.md"))
+    for words in ("| GitHub Copilot custom agents | `.github/agents/<id>.agent.md` | Enforced by the runtime: the profile's `tools` list | By the same event script, where "
+                  "Spec Kit has written its `preToolUse` hook into `.github/hooks/speckit.json`: for the files that only people and kit commands write and for the paths "
+                  "of the work in progress. Not per agent: the guard reads an agent's name as Claude Code gives it. Copilot has not run it |",
+                  "For GitHub Copilot, Spec Kit 1.4.3 and 1.5.0 write the same event as a `preToolUse` hook into `.github/hooks/speckit.json`, with `python3` for bash "
+                  "and `python` for PowerShell, and the same lines of the install guide write it after an install by name.",
+                  "By GitHub's hooks reference Copilot's CLI and its cloud agent run such hooks, and by VS Code's documentation Copilot in VS Code does, as a preview.",
+                  "By GitHub's reference Copilot denies a call when the hook ends with 2, and also when it ends with any other code but 0; with 0 and nothing printed "
+                  "the call goes on. So under Copilot a hook whose Python is missing stops every tool call, where under Claude Code it stops none.",
+                  "Run by hand with a call shaped as Copilot's, the hook stopped a write to `.specify/agentic/roles.yml` and let one under `src/` through. Copilot itself "
+                  "has not run it.",
+                  "Three things in release 0.7.0 fall short of that, and wait for the next release (`docs/limits.md`). The note that `CK-AGENT-SPEC` and `team list` "
+                  "print for this runtime still reads \"not enforced by the runtime\". The guard reads an agent's name under Claude Code's key and not under Copilot's, "
+                  "so there no agent is held to its own write paths. And where the guard itself fails, it stops Claude Code's write and lets Copilot's through."):
+        assert words in adapters, f"docs/adapters/agent-runtime.md does not say: {words}"
+    assert "| Not enforced by the runtime |" not in adapters, "Spec Kit writes a hook for GitHub Copilot that starts the guard"
+    assert team.ag.RUNTIMES["copilot"]["enforces"]["paths"].startswith("not enforced by the runtime"), \
+        "the note that the kit prints for GitHub Copilot has changed: the documents say that it still reads so"
+
+    start = guide.split("## Before you start")[1].split(" ## 1. ")[0]
+    assert ("Section 3 has a line that shows whether the guard is on. For GitHub Copilot the hook starts `python3` in bash and `python` in PowerShell, whatever the "
+            "project has. Have that Python on the path before you install: by GitHub's reference Copilot refuses every tool call while the hook's Python is "
+            "missing.") in start, "docs/install.md, before the start, does not name the Pythons of Copilot's hook"
+    by_name = guide.split("### Install by name")[1].split(" ## 2. Configure")[0]
+    assert ("Section 3 has the line that shows whether it is on. For GitHub Copilot the same holds, with the hook in `.github/hooks/speckit.json`: seen later that day "
+            "on Linux, with both Spec Kit releases.") in by_name, "docs/install.md, on installing by name, does not name Copilot's hook file"
+    check = guide.split("## 3. Check")[1].split(" ## 4. ")[0]
+    for words in ("For GitHub Copilot the hook's command is in `.github/hooks/speckit.json`: its `bash` command is this line's, with `python3`, and its `powershell` "
+                  "command starts `python`.",
+                  "Under GitHub Copilot one thing differs, by GitHub's reference: a hook that ends with any other code than 0 refuses the call. A hook that cannot "
+                  "start, for want of its Python or because it is started in another folder than the project's root, would then refuse every tool call "
+                  "(`docs/limits.md`)."):
+        assert words in check, f"docs/install.md, section 3, does not say: {words}"
+
+    for words in ("Keys of your own in those settings stayed each time. For GitHub Copilot the hook is in `.github/hooks/speckit.json`, and the same holds: the first "
+                  "line takes it out, and a bundle's removal leaves it.",
+                  "A hook needs `.specify/events.py`. Where `.specify/` is deleted by hand and a hook is left, the hook cannot open that script and ends with 2, which "
+                  "Claude Code and Copilot both take for a refusal, by their references: every tool call is then refused.",
+                  "Take the hook out first, with the line above, or delete it with the folder: the entry in `.claude/settings.json` that names "
+                  "`speckit.agentic-team.guard`, or the file `.github/hooks/speckit.json`."):
+        assert words in remove, f"{REMOVE} does not say: {words}"
+
+    for words in ("with a shell in the runtime's place. The kit's test of it ran on Windows and on macOS that day, in the run of pull request 25, and passed.",
+                  "For GitHub Copilot, Spec Kit writes the guard as a `preToolUse` hook into `.github/hooks/speckit.json`, which starts `python3` in bash and `python` "
+                  "in PowerShell, whatever the project has.",
+                  "By GitHub's hooks reference Copilot's CLI and its cloud agent run such hooks, and by VS Code's documentation Copilot in VS Code does, as a preview.",
+                  "By GitHub's reference a hook that ends with 2 refuses the call there, and so does one that ends with any other code but 0: where the hook cannot "
+                  "start, for want of that Python or because it is started in another folder than the project's root, every tool call is refused, where Claude Code "
+                  "lets every call through.",
+                  "A Python without PyYAML ends with 0 there too, and the guard is off without a word.",
+                  "By the same documents Copilot's CLI and VS Code also read the hooks of a repository's `.claude/settings.json`, where Spec Kit writes the guard for "
+                  "Claude Code; that hook names the project through the variable `CLAUDE_PROJECT_DIR`, and started by hand without it, it could not open its script "
+                  "and ended with 2. Whether Copilot sets that variable was not found.",
+                  "Three things in release 0.7.0 fall short under Copilot, and wait for the next release: the note that `CK-AGENT-SPEC` and `team list` print for it "
+                  "still reads \"not enforced by the runtime\"; the guard reads an agent's name under Claude Code's key and not under Copilot's, so no agent is held to "
+                  "its own write paths there; and where the guard itself fails, it stops Claude Code's write and lets Copilot's through.",
+                  "All of this was run by hand on 2026-12-14 on Linux, with calls shaped as Copilot's, or read in those documents; Copilot has run none of it.",
+                  "and for Claude Code. Later that day the same was seen for GitHub Copilot, against a stand-in for GitHub: there the hook is in "
+                  "`.github/hooks/speckit.json`. And a bundle's update was tried against the stand-in: it leaves the hook as it was, wired or not. No other integration "
+                  "was tried."):
+        assert words in limits, f"docs/limits.md does not say: {words}"
+    assert ("A bundle's update leaves the agent's events as they were. Where the two lines of the install guide had wired the path guard, it stays wired, and the hook "
+            "starts the newer guard. Where they never ran, they are still needed: `specify extension disable agentic-team`, then `specify extension enable agentic-team` "
+            "(`docs/install.md`, \"Install by name\"). Tried on 2026-12-14 on Linux against a stand-in for GitHub, with Spec Kit 1.5.0 and 1.4.3, from one release to a "
+            "newer one; a test does the same. A release that changed which events an extension asks for would need the two lines once more, and none "
+            "has.") in upgrade, "docs/upgrade.md does not say what a bundle's update leaves"
+
+    # What the trials of that day put out of date.
+    for rel, text, gone in (("docs/limits.md", limits, "no other integration was tried, and an update of a bundle was not"),
+                            ("docs/upgrade.md", upgrade, "turn the team extension off and on once more"),
+                            ("docs/upgrade.md", upgrade, "leaves the agent's events as they were (`docs/install.md`, \"Install by name\"). That was not tried."),
+                            ("docs/install.md", guide, "for Claude Code alone")):
+        assert gone not in text, f"{rel} still says: {gone}"

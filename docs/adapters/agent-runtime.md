@@ -9,7 +9,7 @@ when a rendered file differs from a fresh render.
 | Runtime | Rendered files | Tool list | Write paths | Model per agent |
 |---|---|---|---|---|
 | Claude Code subagents | `.claude/agents/<id>.md` | Enforced by the runtime: a subagent receives only the tools its file lists | Enforced for file-writing tools by the pre-tool-use event script, which Spec Kit installs as a `PreToolUse` hook; it also runs inside subagents. Shell commands are not parsed | Enforced: `fast`, `standard`, `strong` map to `haiku`, `sonnet`, `opus` |
-| GitHub Copilot custom agents | `.github/agents/<id>.agent.md` | Enforced by the runtime: the profile's `tools` list | Not enforced by the runtime | Not set; the profile inherits the default model unless `kit.yml` maps a class to a model under `team.models.copilot` |
+| GitHub Copilot custom agents | `.github/agents/<id>.agent.md` | Enforced by the runtime: the profile's `tools` list | By the same event script, where Spec Kit has written its `preToolUse` hook into `.github/hooks/speckit.json`: for the files that only people and kit commands write and for the paths of the work in progress. Not per agent: the guard reads an agent's name as Claude Code gives it. Copilot has not run it | Not set; the profile inherits the default model unless `kit.yml` maps a class to a model under `team.models.copilot` |
 | Sequential, any coding agent | `.specify/agentic/agents/rendered/sequential.md` | Not enforced: one agent plays each role in turn | Enforced only where the integration supports pre-tool-use events | Not enforced; each role is a new session |
 
 Whatever the runtime does, `CK-PATH-DIFF` runs afterwards on what actually changed: the files each
@@ -24,6 +24,17 @@ Two limits apply everywhere:
 On Claude Code the hook is there after the install script. After an install by name it takes two more lines (`docs/install.md`, "Install by name"). It guards
 only where the Python that it starts has PyYAML: `docs/install.md`, section 3, has a line that shows whether the guard is on, and `docs/limits.md` says what
 turns it off without a word.
+
+For GitHub Copilot, Spec Kit 1.4.3 and 1.5.0 write the same event as a `preToolUse` hook into `.github/hooks/speckit.json`, with `python3` for bash and `python`
+for PowerShell, and the same lines of the install guide write it after an install by name. By GitHub's hooks reference Copilot's CLI and its cloud agent run
+such hooks, and by VS Code's documentation Copilot in VS Code does, as a preview. By GitHub's reference Copilot denies a call when the hook ends with 2, and
+also when it ends with any other code but 0; with 0 and nothing printed the call goes on. So under Copilot a hook whose Python is missing stops every tool
+call, where under Claude Code it stops none. Run by hand with a call shaped as Copilot's, the hook stopped a write to `.specify/agentic/roles.yml` and let one under
+`src/` through. Copilot itself has not run it.
+
+Three things in release 0.7.0 fall short of that, and wait for the next release (`docs/limits.md`). The note that `CK-AGENT-SPEC` and `team list` print for
+this runtime still reads "not enforced by the runtime". The guard reads an agent's name under Claude Code's key and not under Copilot's, so there no agent
+is held to its own write paths. And where the guard itself fails, it stops Claude Code's write and lets Copilot's through.
 
 Sources for the two file formats, read on 2026-11-21: the Claude Code subagent and hooks reference
 (`code.claude.com/docs/en/sub-agents`, `.../hooks`) and GitHub's custom agents configuration reference
