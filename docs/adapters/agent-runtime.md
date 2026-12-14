@@ -30,7 +30,9 @@ for PowerShell, and the same lines of the install guide write it after an instal
 such hooks, and by VS Code's documentation Copilot in VS Code does, as a preview. By GitHub's reference Copilot denies a call when the hook ends with 2, and
 also when it ends with any other code but 0; with 0 and nothing printed the call goes on. So under Copilot a hook whose Python is missing stops every tool
 call, where under Claude Code it stops none. Run by hand with a call shaped as Copilot's, the hook stopped a write to `.specify/agentic/roles.yml` and let one under
-`src/` through. Copilot itself has not run it.
+`src/` through. Copilot itself has not run it. VS Code's documentation, read on 2026-12-14, tells its harnesses apart. For the Copilot harness it points to
+GitHub's reference. The Local harness, which it calls deprecated, stops a call for a hook that ends with 2 and only warns for any other code but 0, so what
+is said here of any other code does not hold under it (`docs/limits.md`).
 
 Three things in release 0.7.0 fall short of that, and wait for the next release (`docs/limits.md`). The note that `CK-AGENT-SPEC` and `team list` print for
 this runtime still reads "not enforced by the runtime". The guard reads an agent's name under Claude Code's key and not under Copilot's, so there no agent

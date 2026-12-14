@@ -20,6 +20,7 @@ holds that comparison, and what a test says of a file that is not the kit's.
 
 Run: python -m pytest tests/test_release_by_name.py -q
 """
+import base64
 import hashlib
 import http.server
 import importlib.util
@@ -1683,6 +1684,56 @@ def test_AC_038_a_bundles_update_leaves_the_guards_hook_as_it_was_wired_or_not(c
         host.stop()
 
 
+# ── REL-40, REL-41: the hook's powershell command, as a PowerShell starts it ────────────
+
+def the_guides_checks() -> tuple:
+    """The two lines of docs/install.md, section 3, that show whether the guard is on: the one for bash and the one for PowerShell, each as
+    (the whole line, the Python it starts, the call it hands the hook, the words after the event script)."""
+    section = read("docs/install.md").split("\n## 3. Check\n")[1].split("\n## ")[0]
+    bash = re.findall(r"^echo '(\{.*\})' \| (\S+) \.specify/events\.py (.+); echo \$\?$", section, re.M)
+    powershell = re.findall(r"^'(\{.*\})' \| (\S+) \.specify/events\.py (.+); \$LASTEXITCODE$", section, re.M)
+    assert len(bash) == 1 and len(powershell) == 1, "docs/install.md, section 3, has one line for bash and one for PowerShell that hand the guard's hook a call"
+    whole = [line for line in section.splitlines() if ".specify/events.py" in line and line.rstrip().endswith(("echo $?", "$LASTEXITCODE"))]
+    assert len(whole) == 2, whole
+    return tuple((line, python, json.loads(call), words.split()) for line, (call, python, words) in zip(whole, bash + powershell))
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(os.name != "nt", reason="the hook's powershell command is for Windows, and the kit's tests start a PowerShell on Windows alone")
+def test_AC_040_on_windows_each_powershell_starts_the_hooks_powershell_command_and_the_guard_stops_the_write(tmp_path):
+    shells = [(shutil.which(program), program) for program, _ in walk.POWERSHELLS if shutil.which(program)]
+    assert shells, "a Windows with no PowerShell"
+    name, first, last = walk.installers()[0]
+    env = {**os.environ, "GH_CONFIG_DIR": str(tmp_path / "no-gh-sign-in"), **NO_SIGN_IN}
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env['PATH']}"   # `python`, as the hook's command names it, is this Python: it has PyYAML
+    project = a_new_project(tmp_path, env, integration="copilot")
+    done = run([*first, project, *last], tmp_path, env)
+    assert done.returncode == 0, (name, said(done))
+    the_kits_own_commands(project, "lite", env)
+    command = copilots_hook(project)["powershell"]
+    line = the_guides_checks()[1][0]
+
+    def started(shell: str, *words: str, call: dict = None):
+        return subprocess.run([shell, "-NoProfile", *words], cwd=str(project), env=env, input=json.dumps(call) if call else "",
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+
+    for shell, program in shells:
+        # The hook's command with -Command and the call on standard input. By Microsoft's pages each PowerShell hands a program's 2 back as 1, and which
+        # code arrives matters: by GitHub's reference Copilot refuses the call for every code but 0, and by VS Code's its Local harness for 2 alone.
+        refused = started(shell, "-Command", command, call=as_copilot_hands_it(project, "edit", ROLES))
+        assert "agentic path guard: " in refused.stdout + refused.stderr, (program, said(refused))
+        assert refused.returncode == 1, (f"{program} handed the guard's 2 back as {refused.returncode}, where docs/limits.md and docs/install.md, section 3, "
+                                         "say 1 of both PowerShells: say there what it does", said(refused))
+        the_guards_own = started(shell, "-Command", command + "; exit $LASTEXITCODE", call=as_copilot_hands_it(project, "edit", ROLES))
+        assert the_guards_own.returncode == 2, (program, said(the_guards_own))
+        allowed = started(shell, "-Command", command, call=as_copilot_hands_it(project, "create", "src/app.py"))
+        assert allowed.returncode == 0 and "agentic path guard" not in allowed.stdout + allowed.stderr, (program, said(allowed))
+
+        # The guide's line for PowerShell, handed over as PowerShell takes a command that has quotes in it: UTF-16 in base64.
+        shown = started(shell, "-EncodedCommand", base64.b64encode(line.encode("utf-16-le")).decode("ascii"))
+        assert "agentic path guard: " in shown.stdout + shown.stderr and shown.stdout.split()[-1:] == ["2"], (program, said(shown))
+
+
 # ── REL-21: a published release tried where it is published ─────────────────────────────
 
 CHECK = ROOT / "scripts" / "check_release.py"
@@ -2415,3 +2466,64 @@ def test_AC_039_the_documents_say_what_spec_kit_writes_for_github_copilot_and_wh
                             ("docs/upgrade.md", upgrade, "leaves the agent's events as they were (`docs/install.md`, \"Install by name\"). That was not tried."),
                             ("docs/install.md", guide, "for Claude Code alone")):
         assert gone not in text, f"{rel} still says: {gone}"
+
+
+# ── REL-41, REL-42, REL-43: the documents ───────────────────────────────────────────────
+
+def test_AC_041_the_guide_has_the_line_for_powershell_and_the_limits_say_what_powershell_does_with_the_guards_exit_code():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    # One line for each shell, and they hand the event script the same call and the same words.
+    (_, bashs_python, bashs_call, bashs_words), (line, powershells_python, call, words) = the_guides_checks()
+    assert (call, words) == (bashs_call, bashs_words), "the line for PowerShell hands the hook what the line for bash hands it"
+    assert (bashs_python, powershells_python) == ("python3", "python"), "the Pythons that Spec Kit writes for bash and for PowerShell"
+    guide = read("docs/install.md")
+    assert f"In PowerShell, on Windows:\n```powershell\n{line}\n```\n" in guide, "the line for PowerShell stands in a block of its own"
+
+    check = flat(guide.split("## 3. Check")[1].split("\n## 4. ")[0])
+    for words in ("would then refuse every tool call (`docs/limits.md`). The line for PowerShell starts Python itself, so it prints 2 where the guard is on. A hook's "
+                  "command that PowerShell starts with `-Command` gives 1 back in that case.",
+                  "(`docs/limits.md`). When this was written, on 2026-12-14, the line for PowerShell had been run nowhere; a test of the kit runs it on Windows, "
+                  "and the pipeline's page on GitHub has the runs since."):
+        assert words in check, f"docs/install.md, section 3, does not say: {words}"
+
+    limits = flat(read("docs/limits.md"))
+    for words in ("Copilot has run none of it. The kit's tests of it ran on Windows and on macOS that day as well, in the run of pull request 26, and passed.",
+                  "On Windows the hook's `powershell` command is the one that runs.",
+                  "Where PowerShell is started with `-Command`, a program's exit code other than 0 or 1 comes back as 1, by Microsoft's documentation of both "
+                  "PowerShells: the guard's 2 would reach the runtime as 1. By GitHub's reference that refuses the call as well.",
+                  "On a person's own Windows machine, on 2026-12-14, with Windows PowerShell 5.1 and no file of the kit: `python` was Python 3.12 with PyYAML, a "
+                  "program that PowerShell started received what was piped to PowerShell, and a program's 2 came back as 1.",
+                  "A test now starts the hook's command under each PowerShell that a Windows has, and holds each to that 1. When this was written it had run "
+                  "nowhere, for want of a PowerShell where it was written; the pipeline's page on GitHub has the runs since."):
+        assert words in limits, f"docs/limits.md does not say: {words}"
+
+
+def test_AC_042_the_documents_say_what_vs_codes_local_harness_does_with_a_hook_that_ends_with_1():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    # The limits: after what GitHub's reference does with a 1, and before what the person's machine showed.
+    limits = flat(read("docs/limits.md"))
+    harnesses = ("By GitHub's reference that refuses the call as well. VS Code's documentation, read on 2026-12-14, tells apart the harnesses that run an agent "
+                 "there. For its Copilot harness it points to GitHub's reference. Its Local harness, which it calls deprecated and to be removed by February 2027, "
+                 "stops a call where a hook ends with 2, and where a hook ends with any other code but 0 it warns and goes on: there a refusal that arrives as 1 would "
+                 "not stop the write, and a hook whose Python is missing would stop no call. How either harness starts the hook's command on Windows is in none "
+                 "of these documents, and no session in VS Code has run the hook. On a person's own Windows machine, on 2026-12-14,")
+    assert harnesses in limits, f"docs/limits.md does not say: {harnesses}"
+
+    # The document on agent runtimes: in short, after what it says of Copilot, with the way to the limits.
+    runtimes = flat(read("docs/adapters/agent-runtime.md"))
+    in_short = ("So under Copilot a hook whose Python is missing stops every tool call, where under Claude Code it stops none. Run by hand with a call shaped as "
+                "Copilot's, the hook stopped a write to `.specify/agentic/roles.yml` and let one under `src/` through. Copilot itself has not run it. VS Code's "
+                "documentation, read on 2026-12-14, tells its harnesses apart. For the Copilot harness it points to GitHub's reference. The Local harness, which "
+                "it calls deprecated, stops a call for a hook that ends with 2 and only warns for any other code but 0, so what is said here of any other code "
+                "does not hold under it (`docs/limits.md`). Three things in release 0.7.0 fall short of that,")
+    assert in_short in runtimes, f"docs/adapters/agent-runtime.md does not say: {in_short}"
+
+    # The install guide, section 3: after the 1 that -Command gives back.
+    check = flat(read("docs/install.md").split("## 3. Check")[1].split("\n## 4. ")[0])
+    what_follows = ("gives 1 back in that case. By GitHub's reference Copilot refuses the call for a 1 as well; a runtime that stops a call for 2 alone, as VS "
+                    "Code's documentation says of its Local harness, would let the write go on (`docs/limits.md`). When this was written, on 2026-12-14,")
+    assert what_follows in check, f"docs/install.md, section 3, does not say: {what_follows}"
