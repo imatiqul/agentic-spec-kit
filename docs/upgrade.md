@@ -68,7 +68,7 @@ specify extension update agentic-mcp       # where the project has the MCP serve
 python .specify/extensions/agentic/scripts/agentic.py --version
 ```
 
-After an update of a bundle, turn the team extension off and on once more, `specify extension disable agentic-team` and then `specify extension enable agentic-team`, as after the install: by Spec Kit's code a bundle's update leaves the agent's events as they were (`docs/install.md`, "Install by name"). That was not tried.
+A bundle's update leaves the agent's events as they were. Where the two lines of the install guide had wired the path guard, it stays wired, and the hook starts the newer guard. Where they never ran, they are still needed: `specify extension disable agentic-team`, then `specify extension enable agentic-team` (`docs/install.md`, "Install by name"). Tried on 2026-12-14 on Linux against a stand-in for GitHub, with Spec Kit 1.5.0 and 1.4.3, from one release to a newer one; a test does the same. A release that changed which events an extension asks for would need the two lines once more, and none has.
 
 Spec Kit keeps each catalog it has read for an hour, in the project, and has no option to read one again sooner. So within an hour of a release, or of the project's last look at the catalogs, the update can stop with 1 and say that the bundle is pinned to a version its catalog has no release for: the bundle's own manifest names the new version, and the catalogs the project remembers still name the old one. Wait, or remove the four folders that hold the copies and run the update again:
 

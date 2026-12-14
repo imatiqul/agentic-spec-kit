@@ -40,8 +40,7 @@ def git(root, *args):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-@pytest.fixture()
-def proj(tmp_path):
+def a_team_project(tmp_path):
     """The fixture with the team installed and one spec with a task list, committed."""
     root = tmp_path / "shop"
     golden.prepare(FIXTURE, root)
@@ -53,6 +52,11 @@ def proj(tmp_path):
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "spec and tasks")
     return root
+
+
+@pytest.fixture()
+def proj(tmp_path):
+    return a_team_project(tmp_path)
 
 
 def ctx(root, **options):
