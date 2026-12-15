@@ -618,6 +618,29 @@ def agent_of(payload: dict) -> str:
     return str(payload.get("agent_type") or payload.get("agentType") or "")
 
 
+BYTE_ORDER_MARK = "\ufeff"
+
+
+def call_from(stream) -> str:
+    """The call that a runtime handed in on standard input, as text (REL-55).
+
+    Spec Kit's event script hands the call on in UTF-8 on every system, and Windows PowerShell 5.1 is reported to put a byte order mark in front of
+    a text that it pipes to a program where the console's input code page is UTF-8. Read as the system's own text, a call behind such a mark was no
+    JSON, so the guard judged an empty call and let the write through; and where that text is not UTF-8, as on Windows, a file's name with a letter
+    outside ASCII came out wrong. So: the bytes as UTF-8, without the mark; and only where they are not UTF-8, as the system's own text."""
+    if stream is None or stream.isatty():
+        return "{}"
+    under = getattr(stream, "buffer", None)
+    if under is None:                                      # a text stream with no bytes under it
+        return str(stream.read()).lstrip(BYTE_ORDER_MARK)
+    data = under.read()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = data.decode(getattr(stream, "encoding", None) or "utf-8", errors="replace")
+    return text.lstrip(BYTE_ORDER_MARK)
+
+
 def guard(cwd: Path, payload: dict) -> tuple[bool, str]:
     """Decide one tool call. (allowed, reason). Only file-writing tools are judged; a shell command is not parsed."""
     if tool_of(payload) not in WRITE_TOOLS:

@@ -129,6 +129,8 @@ Where the guard is on, the line says `agentic path guard:` and why the write is 
 
 Since release 0.7.1 `doctor` says the same of the hook as it stands in the project: whether a hook names the guard, which Python it starts, and whether that Python has PyYAML on this machine. Where it has none, `doctor` says whether the project's own `.venv` has, since the guard then hands over to it. It reports and does not fail for it: the code that `doctor` ends with is that of its checks.
 
+The line for PowerShell first ran on GitHub's Windows runner, on 2026-12-15. Under PowerShell 7 it gave 2. Under Windows PowerShell 5.1 it gave 0 with the guard on: by reports of others that PowerShell puts a byte order mark in front of what it pipes where the console's input code page is UTF-8, and the guard could not read a call behind one. Release 0.7.1's guard reads the call with or without the mark. Since that run `doctor` asks the Python that a shell finds on the path: on Windows it had asked the Python that it ran in (`docs/limits.md`).
+
 To see a gate decided before you decide one: `python .specify/extensions/agentic/scripts/agentic.py demo`. It works in a throwaway project of its own, where a file plays GitHub, and writes nothing into yours.
 
 ## 4. Adopting an existing codebase

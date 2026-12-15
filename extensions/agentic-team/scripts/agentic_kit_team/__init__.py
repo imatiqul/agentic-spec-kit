@@ -348,7 +348,7 @@ def cmd_golden(args) -> int:
 
 def cmd_guard(args) -> int:
     """Decide one tool call from a pre-tool-use event. Exit 2 with the reason on stderr blocks it."""
-    raw = sys.stdin.read() if not sys.stdin.isatty() else "{}"
+    raw = work.call_from(sys.stdin)   # as UTF-8, with or without a byte order mark in front of it (REL-55)
     try:
         payload = json.loads(raw or "{}")
     except ValueError:

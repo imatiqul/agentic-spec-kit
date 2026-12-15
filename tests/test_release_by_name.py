@@ -21,6 +21,8 @@ holds that comparison, and what a test says of a file that is not the kit's.
 Run: python -m pytest tests/test_release_by_name.py -q
 """
 import base64
+import codecs
+import ctypes
 import hashlib
 import http.server
 import importlib.util
@@ -37,6 +39,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import warnings
 import zipfile
 import zlib
 from pathlib import Path
@@ -1700,6 +1703,9 @@ def the_guides_checks() -> tuple:
     return tuple((line, python, json.loads(call), words.split()) for line, (call, python, words) in zip(whole, bash + powershell))
 
 
+PIPED = '{"x":1}'   # a short text that the test of the hook's PowerShell command pipes to Python, to see what a PowerShell puts in front of it
+
+
 @before.needs_spec_kit
 @pytest.mark.skipif(os.name != "nt", reason="the hook's powershell command is for Windows, and the kit's tests start a PowerShell on Windows alone")
 def test_AC_040_on_windows_each_powershell_starts_the_hooks_powershell_command_and_the_guard_stops_the_write(tmp_path):
@@ -1714,26 +1720,59 @@ def test_AC_040_on_windows_each_powershell_starts_the_hooks_powershell_command_a
     the_kits_own_commands(project, "lite", env)
     command = copilots_hook(project)["powershell"]
     line = the_guides_checks()[1][0]
+    windows = getattr(ctypes, "windll", None)
+    code_page = windows.kernel32.GetConsoleCP() if windows else None      # the console's input code page: 65001 is UTF-8, and 0 is no console
 
     def started(shell: str, *words: str, call: dict = None):
         return subprocess.run([shell, "-NoProfile", *words], cwd=str(project), env=env, input=json.dumps(call) if call else "",
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
 
+    def encoded(text: str) -> str:
+        """A command as PowerShell takes one that has quotes in it: UTF-16 in base64, after -EncodedCommand."""
+        return base64.b64encode(text.encode("utf-16-le")).decode("ascii")
+
+    # Each PowerShell goes through every step before anything is held (REL-57). This test's first run, on GitHub's Windows runner on 2026-12-15, stopped at
+    # the first surprise, under the second PowerShell, and what the first had done had to be worked out from the order of the steps.
+    did, told = {}, {}
     for shell, program in shells:
         # The hook's command with -Command and the call on standard input. By Microsoft's pages each PowerShell hands a program's 2 back as 1, and which
         # code arrives matters: by GitHub's reference Copilot refuses the call for every code but 0, and by VS Code's its Local harness for 2 alone.
         refused = started(shell, "-Command", command, call=as_copilot_hands_it(project, "edit", ROLES))
-        assert "agentic path guard: " in refused.stdout + refused.stderr, (program, said(refused))
-        assert refused.returncode == 1, (f"{program} handed the guard's 2 back as {refused.returncode}, where docs/limits.md and docs/install.md, section 3, "
-                                         "say 1 of both PowerShells: say there what it does", said(refused))
         the_guards_own = started(shell, "-Command", command + "; exit $LASTEXITCODE", call=as_copilot_hands_it(project, "edit", ROLES))
-        assert the_guards_own.returncode == 2, (program, said(the_guards_own))
         allowed = started(shell, "-Command", command, call=as_copilot_hands_it(project, "create", "src/app.py"))
-        assert allowed.returncode == 0 and "agentic path guard" not in allowed.stdout + allowed.stderr, (program, said(allowed))
+        # A short text piped to Python, as the guide's line pipes its call. Windows PowerShell 5.1 is reported to put a byte order mark in front of what it
+        # pipes where the console's input code page is UTF-8: in that first run the guide's line gave 0 under it, with the guard on.
+        piped = started(shell, "-EncodedCommand", encoded(f"'{PIPED}' | python -c 'import sys; print(sys.stdin.buffer.read().hex())'"))
+        # The guide's line for PowerShell.
+        shown = started(shell, "-EncodedCommand", encoded(line))
+        try:
+            arrived = bytes.fromhex(piped.stdout.split()[-1])
+        except (IndexError, ValueError):
+            arrived = None
+        did[program] = {"the hook's command, for a write to roles.yml": (refused.returncode, "agentic path guard: " in refused.stdout + refused.stderr),
+                        "the same with `; exit $LASTEXITCODE` after it": the_guards_own.returncode,
+                        "the hook's command, for a write under src/": (allowed.returncode, "agentic path guard" in allowed.stdout + allowed.stderr),
+                        "the guide's line": (shown.stdout.split()[-1:], "agentic path guard: " in shown.stdout + shown.stderr),
+                        "a text piped to Python": arrived}
+        told[program] = {"the hook's command, for a write to roles.yml": said(refused), "the same with `; exit $LASTEXITCODE` after it": said(the_guards_own),
+                         "the hook's command, for a write under src/": said(allowed), "a text piped to Python": said(piped), "the guide's line": said(shown)}
+        warnings.warn(f"{program}, with the console's input code page {code_page}: the text {PIPED!r}, piped to Python, arrived as {arrived!r}")
 
-        # The guide's line for PowerShell, handed over as PowerShell takes a command that has quotes in it: UTF-16 in base64.
-        shown = started(shell, "-EncodedCommand", base64.b64encode(line.encode("utf-16-le")).decode("ascii"))
-        assert "agentic path guard: " in shown.stdout + shown.stderr and shown.stdout.split()[-1:] == ["2"], (program, said(shown))
+    print("what each PowerShell did:", did)          # with a failure, pytest shows these two lines in full
+    print("and what each step printed:", told)
+    as_the_documents_say = {"the hook's command, for a write to roles.yml": (1, True), "the same with `; exit $LASTEXITCODE` after it": 2,
+                            "the hook's command, for a write under src/": (0, False), "the guide's line": (["2"], True)}
+    otherwise = {program: {step: (got, told[program][step]) for step, got in steps.items() if step in as_the_documents_say and got != as_the_documents_say[step]}
+                 for program, steps in did.items()}
+    assert not any(otherwise.values()), (
+        "docs/limits.md and docs/install.md, section 3, say of both PowerShells that the hook's command stops the write and hands the guard's 2 back as 1, "
+        "that `exit $LASTEXITCODE` keeps the 2, that a write under src/ goes through, and that the guide's line gives 2 and the guard's reason. Where a "
+        "PowerShell did otherwise, say there what it does", {program: steps for program, steps in otherwise.items() if steps}, did)
+    for program, steps in did.items():
+        arrived = steps["a text piped to Python"]
+        assert arrived is not None and arrived.lstrip(codecs.BOM_UTF8).strip() == PIPED.encode("ascii"), (
+            "a text that a PowerShell pipes to a program arrives as that text, with or without a byte order mark in front of it (docs/limits.md)",
+            program, arrived, told[program]["a text piped to Python"])
 
 
 # ── REL-48: the guard hands over to the project's own .venv ─────────────────────────────
@@ -2007,6 +2046,178 @@ def test_AC_049_the_release_workflow_leaves_out_by_name_the_tests_that_are_for_w
     assert script.count("--deselect") == len(for_windows_alone) and 'grep -q "skipped" release-tests.txt' in script, "and a skipped test still stops the job"
     command = " ".join(line.strip().rstrip("\\").strip() for line in script.splitlines() if not line.strip().startswith("#")).split(" if grep")[0]
     assert command.startswith("python -m pytest tests/test_release_by_name.py -q -rs --deselect ") and command.endswith("| tee release-tests.txt"), command
+
+
+# ── REL-55: how the guard reads the call it is handed ───────────────────────────────────
+
+GUARDS_SCRIPT = ROOT / "extensions" / "agentic-team" / "scripts" / "guard.py"
+MARK = codecs.BOM_UTF8   # the three bytes EF BB BF: a byte order mark, as UTF-8 has it
+
+
+def test_AC_050_the_guard_reads_its_call_as_utf_8_with_or_without_a_byte_order_mark(tmp_path, monkeypatch, capsys):
+    root = team.a_team_project(tmp_path)
+    held, another = "packages/shared-lib/src/café.js", "services/orders/src/index.js"   # the first task's file, and the file of a task that nobody holds
+    tasks = root / "specs" / team.SPEC / "tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace("packages/shared-lib/src/index.js", held), encoding="utf-8", newline="\n")
+    team.git(root, "commit", "-q", "-am", "the first task is on a file with a letter outside ASCII in its name")
+    team.work.create_from_tasks(team.ctx(root), team.SPEC)
+    team.work.claim(team.ctx(root), team.SPEC, "T001", team.IMPL)
+
+    def a_write_to(path: str) -> str:
+        return json.dumps({"tool_name": "Write", "tool_input": {"file_path": path}}, ensure_ascii=False)   # the letter as it is, and not as é
+
+    def handed(data: bytes, streams: str) -> tuple:
+        """The guard's script as Spec Kit's event script starts it, from the project's root with the call on standard input, under a Python whose
+        standard streams have that encoding: how it ended, and what it said."""
+        done = subprocess.run([sys.executable, str(GUARDS_SCRIPT)], cwd=str(root), env={**os.environ, "PYTHONIOENCODING": streams}, input=data,
+                              capture_output=True, timeout=300)
+        return done.returncode, (done.stdout + done.stderr).decode(streams, errors="replace")
+
+    # Spec Kit's event script hands the call on in UTF-8, whatever the system's own text is. cp1252 stands here for a system whose text is not UTF-8, as
+    # Windows is: there release 0.7.0's guard misread the task's own file and refused the write. And behind a byte order mark it read no call at all.
+    for streams in ("utf-8", "cp1252"):
+        for mark in (b"", MARK):
+            where = (streams, "behind a byte order mark" if mark else "with nothing in front of it")
+            code, words = handed(mark + a_write_to(ROLES).encode("utf-8"), streams)
+            assert code == 2 and "agentic path guard: " in words and "never by an agent's file tools" in words, (where, code, words)
+            assert handed(mark + a_write_to(held).encode("utf-8"), streams) == (0, ""), (where, "the task's own file, with a letter outside ASCII in its name")
+            code, words = handed(mark + a_write_to(another).encode("utf-8"), streams)
+            assert code == 2 and f"{another} is outside the declared paths of the work in progress" in words, (where, code, words)
+
+    # Bytes that are not UTF-8 are read as the system's own text, as every call was read before.
+    assert handed(a_write_to(held).encode("cp1252"), "cp1252") == (0, ""), "a call in the system's own text, which is not UTF-8"
+    # What is no JSON is judged as an empty call, as before: the guard ends with 0 and says nothing (docs/limits.md says so).
+    for no_call in (b"this is no call", MARK, b""):
+        assert handed(no_call, "utf-8") == (0, ""), no_call
+
+    # A text stream with no bytes under it, as a test's own; a terminal; and no standard input at all.
+    monkeypatch.setattr(sys, "stdin", io.StringIO("﻿" + a_write_to(ROLES)))
+    assert team.cli(root, "guard") == 2 and "agentic path guard: " in capsys.readouterr().err
+
+    class ATerminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    assert team.work.call_from(ATerminal("typed by a person")) == "{}" and team.work.call_from(None) == "{}", "at a terminal, and with no standard input, there is no call"
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_050_through_spec_kits_event_script_a_call_behind_a_byte_order_mark_is_stopped_as_one_without(tmp_path):
+    project, env = a_project_for_copilot_with_the_kit(tmp_path)
+    call, words = the_guides_check()
+    as_bytes = json.dumps(call).encode("utf-8")
+    ends = {}
+    for name, data in (("with nothing in front of it", as_bytes), ("behind a byte order mark", MARK + as_bytes),
+                       ("behind one, with a carriage return and a line feed after it, as a PowerShell pipes a text", MARK + as_bytes + b"\r\n")):
+        done = subprocess.run([sys.executable, str(project / ".specify" / "events.py"), *words], cwd=str(project), env=env, input=data, capture_output=True,
+                              timeout=300)
+        ends[name] = (done.returncode, b"agentic path guard: " in done.stderr and ROLES.encode("ascii") in done.stderr)
+    assert set(ends.values()) == {(2, True)}, ends
+
+
+# ── REL-56: the Python that `doctor` asks ───────────────────────────────────────────────
+
+def test_AC_051_doctor_asks_the_python_that_a_shell_finds_on_the_path(tmp_path, monkeypatch):
+    from agentic_kit_team import guard_report as report
+
+    one, two, three = (tmp_path / name for name in ("one", "two", "three"))
+    for folder in (one, two, three):
+        folder.mkdir()
+    (two / "python.EXE").write_text("", encoding="utf-8")
+    assert report.first_on([str(one), str(two)], ["python.COM", "python.EXE"]) == str(two / "python.EXE"), "the folder that has it"
+    (one / "python.BAT").write_text("", encoding="utf-8")
+    assert report.first_on([str(one), str(two)], ["python.COM", "python.EXE", "python.BAT"]) == str(one / "python.BAT"), "a folder's place counts before a name's"
+    (one / "python.EXE").write_text("", encoding="utf-8")
+    assert report.first_on([str(one), str(two)], ["python.COM", "python.EXE", "python.BAT"]) == str(one / "python.EXE"), "in one folder, the names in their order"
+    (three / "python.EXE").mkdir()
+    assert report.first_on([str(three), str(two)], ["python.EXE"]) == str(two / "python.EXE"), "a folder of that name is no program"
+    assert report.first_on([str(three)], ["python.EXE"]) is None and report.first_on([], ["python.EXE"]) is None, "nowhere"
+    monkeypatch.chdir(two)
+    assert report.first_on(["", str(three)], ["python.EXE"]) is None, "an empty entry of the path is not the current folder"
+
+    # Windows' rules, on whatever system this runs: the folders of PATH in their order, the name with each ending of PATHEXT in its order, and a name
+    # that has an ending as it is.
+    as_windows = {"PATH": os.pathsep.join(["", str(three), str(one), str(two)]), "PATHEXT": os.pathsep.join([".COM", ".EXE", ".BAT"])}
+    assert report.where_a_shell_finds("python", windows=True, env=as_windows) == str(one / "python.EXE")
+    assert report.where_a_shell_finds("python.BAT", windows=True, env=as_windows) == str(one / "python.BAT")
+    assert report.where_a_shell_finds("no-such-python", windows=True, env=as_windows) is None
+    assert report.where_a_shell_finds("python", windows=True, env={"PATH": str(two)}) == str(two / "python.EXE"), "with no PATHEXT, the endings that Windows has"
+    assert report.where_a_shell_finds("python", windows=True, env={"PATHEXT": ".EXE"}) is None, "with no PATH, nowhere"
+
+    # This system's own rules. A stand-in under the name of the hook's Python is first on the path and ends with 3: it "has no PyYAML". The Python that
+    # asks has PyYAML. On Windows a program that started `python` by its bare name would get the Python next to itself, and the answer would be that
+    # one's: so it was in the release's first run there, and `doctor` said "on" for a guard that was off.
+    starts = "python" if os.name == "nt" else "python3"
+
+    def a_program_that_ends_with(code: int, folder: Path) -> Path:
+        folder.mkdir(exist_ok=True)
+        if os.name == "nt":
+            program = folder / f"{starts}.bat"
+            program.write_text(f"@exit /b {code}\r\n", encoding="ascii", newline="")
+        else:
+            program = folder / starts
+            program.write_text(f"#!/bin/sh\nexit {code}\n", encoding="ascii", newline="\n")
+            program.chmod(0o755)
+        return program
+
+    as_it_was = os.environ.get("PATH", "")
+    first = tmp_path / "first-on-the-path"
+    a_program_that_ends_with(3, first)
+    monkeypatch.setenv("PATH", f"{first}{os.pathsep}{as_it_was}")
+    found = report.where_a_shell_finds(starts)
+    assert found is not None and Path(found).parent == first, found
+    assert report.has_pyyaml(starts, tmp_path) is False, "the stand-in on the path is asked, and not the Python that asks"
+    a_program_that_ends_with(0, first)
+    assert report.has_pyyaml(starts, tmp_path) is True
+    assert report.has_pyyaml("no-such-python-anywhere", tmp_path) is None, "a name that the path does not have"
+
+    # What the search gives is what is started: a stand-in that the path does not have at all.
+    monkeypatch.setenv("PATH", as_it_was)
+    elsewhere = a_program_that_ends_with(3, tmp_path / "not-on-the-path")
+    monkeypatch.setattr(report, "where_a_shell_finds", lambda program: str(elsewhere))
+    assert report.has_pyyaml(starts, tmp_path) is False, "the file that the search gave is the one that is started"
+
+
+# ── REL-58: what the documents say of the release's first run on Windows ────────────────
+
+def test_AC_052_the_documents_say_what_the_first_run_on_windows_showed_and_what_mends_it():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    limits, guide, adapters, upgrade = (flat(read(rel)) for rel in ("docs/limits.md", "docs/install.md", "docs/adapters/agent-runtime.md", "docs/upgrade.md"))
+    point = limits.split("- **The release's first run on Windows found two faults, and both were mended before the release.**")[1].split(" - **")[0]
+    for words in ("It was the run of pull request 27, on GitHub's Windows runner, on 2026-12-15.",
+                  "`doctor` started the hook's Python by its bare name, and on Windows a program that does so gets the `python.exe` next to itself before the "
+                  "path is looked at, by Microsoft's documentation of `CreateProcess`.",
+                  "So `doctor` said \"on\" for a hook whose Python had no PyYAML. It now starts the file that a shell finds on the path.",
+                  "the line of `docs/install.md`, section 3, gave 0 under Windows PowerShell 5.1 with the guard on, and 2 under PowerShell 7.",
+                  "By reports of others, Windows PowerShell 5.1 puts a byte order mark in front of what it pipes to a program where the console's input code "
+                  "page is UTF-8, and PowerShell 7 does not.",
+                  "Behind such a mark the call was no JSON to the guard, which judged an empty call and let the write through; that much was tried on Linux, "
+                  "through Spec Kit's event script.",
+                  "The guard now reads the call as UTF-8, with or without the mark.",
+                  "The bytes themselves were not seen in that run: the kit's test now notes in its run's warnings what a PowerShell pipes.",
+                  "Where the system's own text is not UTF-8, as on Windows, the guard misread a file's name with a letter outside ASCII, and refused a write to "
+                  "the very file that the work in progress holds; tried on Linux, with Python's standard streams set to cp1252.",
+                  "A call that is no JSON at all still passes unjudged, and nothing says so.",
+                  "started with `-Command`, with the call on standard input, it stopped the write and came back as 1 under Windows PowerShell 5.1, and, by the "
+                  "order in which the test takes them, under PowerShell 7 before it.",
+                  "A hook's command pipes nothing, so no mark stood in front of that call.",
+                  "When this was written, on 2026-12-15, the mended tests had not run on Windows; the pipeline's page on GitHub has the runs since."):
+        assert words in point, f"docs/limits.md, on the release's first run on Windows, does not say: {words}"
+    check = guide.split("## 3. Check")[1].split(" ## 4. ")[0]
+    assert ("of its checks. The line for PowerShell first ran on GitHub's Windows runner, on 2026-12-15. Under PowerShell 7 it gave 2. Under Windows PowerShell "
+            "5.1 it gave 0 with the guard on: by reports of others that PowerShell puts a byte order mark in front of what it pipes where the console's input "
+            "code page is UTF-8, and the guard could not read a call behind one. Release 0.7.1's guard reads the call with or without the mark. Since that run "
+            "`doctor` asks the Python that a shell finds on the path: on Windows it had asked the Python that it ran in (`docs/limits.md`).") in check, \
+        "docs/install.md, section 3, does not say what its line for PowerShell gave in its first run"
+    assert ("let Copilot's through. The guard reads the call that a runtime hands it as UTF-8, with or without a byte order mark in front of it, since release "
+            "0.7.1. Release 0.7.0 read it as the system's own text: behind such a mark it judged an empty call, and on Windows it misread a file's name with a "
+            "letter outside ASCII (`docs/limits.md`). A call that is no JSON at all passes unjudged in both.") in adapters, \
+        "docs/adapters/agent-runtime.md does not say how the guard reads its call"
+    assert ("`team list` print. The newer guard also reads the call that a runtime hands it as UTF-8, with or without a byte order mark in front of it. It "
+            "leaves the hook as it was, and what the project wrote.") in upgrade, "docs/upgrade.md does not name the reading among what the update brings"
 
 
 # ── REL-21: a published release tried where it is published ─────────────────────────────

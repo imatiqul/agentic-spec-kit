@@ -57,16 +57,43 @@ def python_of(command: str) -> str:
     return text.split()[0] if text.split() else ""
 
 
+def first_on(folders, names) -> str | None:
+    """The first file that one of these folders holds under one of these names. A folder's place in the list counts before a name's, and an empty
+    entry is no folder: a shell does not take it for the current one."""
+    for folder in folders:
+        for name in names if folder else ():
+            file = os.path.join(folder, name)
+            if os.path.isfile(file):
+                return file
+    return None
+
+
+def where_a_shell_finds(program: str, windows: bool | None = None, env=None) -> str | None:
+    """The file that a shell starts for a program's bare name: the first of that name in the folders of PATH (REL-56).
+
+    On Windows that is not the file a program gets when it starts another by its bare name: Windows looks first in the folder that the starting
+    program was loaded from, so `python` started from a Python is the `python.exe` next to it, whatever the path says. A shell goes along the path,
+    and tries the name with each ending of PATHEXT."""
+    env = os.environ if env is None else env
+    if not (os.name == "nt" if windows is None else windows):
+        return shutil.which(program, path=env.get("PATH"))
+    endings = [ending for ending in env.get("PATHEXT", os.pathsep.join((".COM", ".EXE", ".BAT", ".CMD"))).split(os.pathsep) if ending]
+    as_it_is = any(program.lower().endswith(ending.lower()) for ending in endings)
+    folders = [folder.strip('"') for folder in env.get("PATH", "").split(os.pathsep)]
+    return first_on(folders, [program] if as_it_is else [program + ending for ending in endings])
+
+
 def has_pyyaml(python: str, root: Path) -> bool | None:
     """True where that Python starts from the project's root and has PyYAML, False where it starts and has none, None where it does not start."""
-    program = python
     if "/" in python or "\\" in python:      # a path: Spec Kit names the project's own .venv from the project's root
         named = Path(python) if Path(python).is_absolute() else root / python
         if not named.is_file():
             return None
         program = str(named)
-    elif shutil.which(python) is None:
-        return None
+    else:
+        program = where_a_shell_finds(python)     # the file a shell would start, and not the bare name (REL-56)
+        if program is None:
+            return None
     try:
         done = subprocess.run([program, "-c", "import yaml"], cwd=str(root), capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired):

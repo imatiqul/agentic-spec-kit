@@ -39,6 +39,10 @@ Three things fell short of that in release 0.7.0, and release 0.7.1 mends them (
 this runtime read "not enforced by the runtime". The guard read an agent's name under Claude Code's key and not under Copilot's, so there no agent
 was held to its own write paths. And where the guard itself failed, it stopped Claude Code's write and let Copilot's through.
 
+The guard reads the call that a runtime hands it as UTF-8, with or without a byte order mark in front of it, since release 0.7.1. Release 0.7.0 read
+it as the system's own text: behind such a mark it judged an empty call, and on Windows it misread a file's name with a letter outside ASCII
+(`docs/limits.md`). A call that is no JSON at all passes unjudged in both.
+
 Sources for the two file formats, read on 2026-11-21: the Claude Code subagent and hooks reference
 (`code.claude.com/docs/en/sub-agents`, `.../hooks`) and GitHub's custom agents configuration reference
 (`docs.github.com/en/copilot/reference/custom-agents-configuration`). Neither runtime was run in this
