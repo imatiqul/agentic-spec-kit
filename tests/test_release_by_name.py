@@ -20,6 +20,9 @@ holds that comparison, and what a test says of a file that is not the kit's.
 
 Run: python -m pytest tests/test_release_by_name.py -q
 """
+import base64
+import codecs
+import ctypes
 import hashlib
 import http.server
 import importlib.util
@@ -36,6 +39,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import warnings
 import zipfile
 import zlib
 from pathlib import Path
@@ -139,6 +143,7 @@ def release_files(version: str) -> list[str]:
     return sorted([*(f"extension-{name}-{version}.zip" for name in EXTENSIONS), *(f"preset-{name}-{version}.zip" for name in PRESETS),
                    *(f"workflow-{name}-{version}.yml" for name in WORKFLOWS), f"step-{STEP}-{version}-step.yml",
                    f"step-{STEP}-{version}-init.py", *(f"bundle-{name}-{version}.zip" for name in BUNDLES),
+                   *(f"{name}-{version}.zip" for name in BUNDLES),   # the same archive under upstream's name for a bundle's file (REL-50)
                    *(f"{kind}.json" for kind in KINDS), "SHA256SUMS"])
 
 
@@ -240,7 +245,7 @@ def test_AC_002_the_kit_prints_its_version():
 def test_AC_003_a_release_holds_one_file_for_each_part_five_catalogs_and_the_checksums(workshop):
     out, version = built(workshop), kit_version()
     names = release_files(version)
-    assert len(names) == 25 and sorted(path.name for path in out.iterdir()) == names
+    assert len(names) == 28 and sorted(path.name for path in out.iterdir()) == names
     # GitHub renames a file attached to a release when its name has other characters than these, and does not say which.
     assert all(re.fullmatch(r"[A-Za-z0-9.-]+", name) and name[0].isalnum() and name[-1].isalnum() for name in names), names
 
@@ -1598,7 +1603,7 @@ def test_AC_036_for_github_copilot_the_two_lines_write_the_hook_after_a_bundle_a
     assert left.returncode == 0 and "agentic path guard" not in left.stdout + left.stderr, said(left)
 
 
-def test_AC_037_the_guard_holds_a_call_shaped_as_copilots_to_the_work_in_progress_and_reads_no_agent_from_it(tmp_path, monkeypatch, capsys):
+def test_AC_037_the_guard_holds_a_call_shaped_as_copilots_to_the_work_in_progress_and_to_the_agent_it_names(tmp_path, monkeypatch, capsys):
     root = team.a_team_project(tmp_path)
     work, ctx = team.work, team.ctx
     work.create_from_tasks(ctx(root), team.SPEC)
@@ -1616,22 +1621,23 @@ def test_AC_037_the_guard_holds_a_call_shaped_as_copilots_to_the_work_in_progres
     for tool in ("view", "bash", "powershell"):   # a tool that reads, and a shell, are not judged
         assert work.guard(root, as_copilot_hands_it(root, tool, another)) == (True, ""), tool
 
-    # The agent. Claude Code names it under agent_type, and the guard holds the verifier to its own paths. By GitHub's reference Copilot names it
-    # under agentType in this form of call, and the guard does not read that: release 0.7.0 holds no agent to its own paths there.
-    allowed, why = work.guard(root, as_copilot_hands_it(root, "edit", held, agent_type=team.VERIFIER))
-    assert not allowed and f"{team.VERIFIER} may not write {held}" in why, why
-    assert work.guard(root, as_copilot_hands_it(root, "edit", held, agentType=team.VERIFIER)) == (True, ""), \
-        "the guard now reads the agent as Copilot names it: docs/limits.md and docs/adapters/agent-runtime.md say that it does not"
+    # The agent. Claude Code names it under agent_type; by GitHub's reference Copilot names it under agentType in this form of call. Either way the guard
+    # holds the verifier to its own paths, and the implementer, who holds the task, may write its file. Release 0.7.0 read the first name alone (REL-45).
+    for its_name in ("agent_type", "agentType"):
+        allowed, why = work.guard(root, as_copilot_hands_it(root, "edit", held, **{its_name: team.VERIFIER}))
+        assert not allowed and f"{team.VERIFIER} may not write {held}" in why, (its_name, why)
+        assert work.guard(root, as_copilot_hands_it(root, "edit", held, **{its_name: team.IMPL})) == (True, ""), its_name
+    assert work.agent_of({"agent_type": team.IMPL, "agentType": team.VERIFIER}) == team.IMPL, "where a call has both names, the first is read"
 
-    # A guard that fails. It stops Claude Code's write and says so; Copilot's goes through, since the tool's name is then looked for under tool_name alone.
+    # A guard that fails. It stops a file-writing call and says so, shaped as Claude Code's or as Copilot's; a tool that reads goes through (REL-46).
     (root / ".specify" / "agentic" / "kit.yml").write_text("profile: [not closed\n", encoding="utf-8", newline="\n")
     ends = {}
     for runtime, call in (("Claude Code", {"tool_name": "Write", "tool_input": {"file_path": "README.md"}, "cwd": str(root)}),
-                          ("Copilot", as_copilot_hands_it(root, "create", "README.md"))):
+                          ("Copilot", as_copilot_hands_it(root, "create", "README.md")),
+                          ("Copilot, reading", as_copilot_hands_it(root, "view", "README.md"))):
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(call)))
         ends[runtime] = (team.cli(root, "guard"), "agentic path guard failed and blocked this write" in capsys.readouterr().err)
-    assert ends == {"Claude Code": (2, True), "Copilot": (0, False)}, \
-        f"{ends}: if the guard now stops Copilot's write where it fails, docs/limits.md and docs/adapters/agent-runtime.md say that it does not"
+    assert ends == {"Claude Code": (2, True), "Copilot": (2, True), "Copilot, reading": (0, False)}, ends
 
 
 # ── REL-38: a bundle's update leaves the hook as it was ─────────────────────────────────
@@ -1681,6 +1687,537 @@ def test_AC_038_a_bundles_update_leaves_the_guards_hook_as_it_was_wired_or_not(c
                 assert the_guards_hook(project)
     finally:
         host.stop()
+
+
+# ── REL-40, REL-41: the hook's powershell command, as a PowerShell starts it ────────────
+
+def the_guides_checks() -> tuple:
+    """The two lines of docs/install.md, section 3, that show whether the guard is on: the one for bash and the one for PowerShell, each as
+    (the whole line, the Python it starts, the call it hands the hook, the words after the event script)."""
+    section = read("docs/install.md").split("\n## 3. Check\n")[1].split("\n## ")[0]
+    bash = re.findall(r"^echo '(\{.*\})' \| (\S+) \.specify/events\.py (.+); echo \$\?$", section, re.M)
+    powershell = re.findall(r"^'(\{.*\})' \| (\S+) \.specify/events\.py (.+); \$LASTEXITCODE$", section, re.M)
+    assert len(bash) == 1 and len(powershell) == 1, "docs/install.md, section 3, has one line for bash and one for PowerShell that hand the guard's hook a call"
+    whole = [line for line in section.splitlines() if ".specify/events.py" in line and line.rstrip().endswith(("echo $?", "$LASTEXITCODE"))]
+    assert len(whole) == 2, whole
+    return tuple((line, python, json.loads(call), words.split()) for line, (call, python, words) in zip(whole, bash + powershell))
+
+
+PIPED = '{"x":1}'   # a short text that the test of the hook's PowerShell command pipes to Python, to see what a PowerShell puts in front of it
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(os.name != "nt", reason="the hook's powershell command is for Windows, and the kit's tests start a PowerShell on Windows alone")
+def test_AC_040_on_windows_each_powershell_starts_the_hooks_powershell_command_and_the_guard_stops_the_write(tmp_path):
+    shells = [(shutil.which(program), program) for program, _ in walk.POWERSHELLS if shutil.which(program)]
+    assert shells, "a Windows with no PowerShell"
+    name, first, last = walk.installers()[0]
+    env = {**os.environ, "GH_CONFIG_DIR": str(tmp_path / "no-gh-sign-in"), **NO_SIGN_IN}
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env['PATH']}"   # `python`, as the hook's command names it, is this Python: it has PyYAML
+    project = a_new_project(tmp_path, env, integration="copilot")
+    done = run([*first, project, *last], tmp_path, env)
+    assert done.returncode == 0, (name, said(done))
+    the_kits_own_commands(project, "lite", env)
+    command = copilots_hook(project)["powershell"]
+    line = the_guides_checks()[1][0]
+    windows = getattr(ctypes, "windll", None)
+    code_page = windows.kernel32.GetConsoleCP() if windows else None      # the console's input code page: 65001 is UTF-8, and 0 is no console
+
+    def started(shell: str, *words: str, call: dict = None):
+        return subprocess.run([shell, "-NoProfile", *words], cwd=str(project), env=env, input=json.dumps(call) if call else "",
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+
+    def encoded(text: str) -> str:
+        """A command as PowerShell takes one that has quotes in it: UTF-16 in base64, after -EncodedCommand."""
+        return base64.b64encode(text.encode("utf-16-le")).decode("ascii")
+
+    # Each PowerShell goes through every step before anything is held (REL-57). This test's first run, on GitHub's Windows runner on 2026-12-15, stopped at
+    # the first surprise, under the second PowerShell, and what the first had done had to be worked out from the order of the steps.
+    did, told = {}, {}
+    for shell, program in shells:
+        # The hook's command with -Command and the call on standard input. By Microsoft's pages each PowerShell hands a program's 2 back as 1, and which
+        # code arrives matters: by GitHub's reference Copilot refuses the call for every code but 0, and by VS Code's its Local harness for 2 alone.
+        refused = started(shell, "-Command", command, call=as_copilot_hands_it(project, "edit", ROLES))
+        the_guards_own = started(shell, "-Command", command + "; exit $LASTEXITCODE", call=as_copilot_hands_it(project, "edit", ROLES))
+        allowed = started(shell, "-Command", command, call=as_copilot_hands_it(project, "create", "src/app.py"))
+        # A short text piped to Python, as the guide's line pipes its call. Windows PowerShell 5.1 is reported to put a byte order mark in front of what it
+        # pipes where the console's input code page is UTF-8: in that first run the guide's line gave 0 under it, with the guard on.
+        piped = started(shell, "-EncodedCommand", encoded(f"'{PIPED}' | python -c 'import sys; print(sys.stdin.buffer.read().hex())'"))
+        # The guide's line for PowerShell.
+        shown = started(shell, "-EncodedCommand", encoded(line))
+        try:
+            arrived = bytes.fromhex(piped.stdout.split()[-1])
+        except (IndexError, ValueError):
+            arrived = None
+        did[program] = {"the hook's command, for a write to roles.yml": (refused.returncode, "agentic path guard: " in refused.stdout + refused.stderr),
+                        "the same with `; exit $LASTEXITCODE` after it": the_guards_own.returncode,
+                        "the hook's command, for a write under src/": (allowed.returncode, "agentic path guard" in allowed.stdout + allowed.stderr),
+                        "the guide's line": (shown.stdout.split()[-1:], "agentic path guard: " in shown.stdout + shown.stderr),
+                        "a text piped to Python": arrived}
+        told[program] = {"the hook's command, for a write to roles.yml": said(refused), "the same with `; exit $LASTEXITCODE` after it": said(the_guards_own),
+                         "the hook's command, for a write under src/": said(allowed), "a text piped to Python": said(piped), "the guide's line": said(shown)}
+        warnings.warn(f"{program}, with the console's input code page {code_page}: the text {PIPED!r}, piped to Python, arrived as {arrived!r}")
+
+    print("what each PowerShell did:", did)          # with a failure, pytest shows these two lines in full
+    print("and what each step printed:", told)
+    as_the_documents_say = {"the hook's command, for a write to roles.yml": (1, True), "the same with `; exit $LASTEXITCODE` after it": 2,
+                            "the hook's command, for a write under src/": (0, False), "the guide's line": (["2"], True)}
+    otherwise = {program: {step: (got, told[program][step]) for step, got in steps.items() if step in as_the_documents_say and got != as_the_documents_say[step]}
+                 for program, steps in did.items()}
+    assert not any(otherwise.values()), (
+        "docs/limits.md and docs/install.md, section 3, say of both PowerShells that the hook's command stops the write and hands the guard's 2 back as 1, "
+        "that `exit $LASTEXITCODE` keeps the 2, that a write under src/ goes through, and that the guide's line gives 2 and the guard's reason. Where a "
+        "PowerShell did otherwise, say there what it does", {program: steps for program, steps in otherwise.items() if steps}, did)
+    for program, steps in did.items():
+        arrived = steps["a text piped to Python"]
+        assert arrived is not None and arrived.lstrip(codecs.BOM_UTF8).strip() == PIPED.encode("ascii"), (
+            "a text that a PowerShell pipes to a program arrives as that text, with or without a byte order mark in front of it (docs/limits.md)",
+            program, arrived, told[program]["a text piped to Python"])
+
+
+# ── REL-48: the guard hands over to the project's own .venv ─────────────────────────────
+
+STARTS = "starts-of-this-python.txt"   # a virtual environment made here notes the process in this file of its own each time its Python starts
+
+
+def a_python_of_its_own(folder: Path, env: dict) -> Path:
+    """A virtual environment with no package in it, made from the Python the tests run in: its Python, which notes each of its starts."""
+    made = run([sys.executable, "-m", "venv", "--without-pip", folder], folder.parent, env)
+    python = folder / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    assert made.returncode == 0 and python.exists(), said(made)
+    where = run([python, "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"], folder.parent, env)
+    assert where.returncode == 0, said(where)
+    # A line of a .pth file that begins with `import` runs when that Python starts, and where the environment's folder goes by two names, once for each:
+    # so it notes the process. (A sitecustomize.py would not do: some systems ship one of their own.)
+    (Path(where.stdout.strip()) / "notes-its-starts.pth").write_text(
+        f"import os; open({str(folder / STARTS)!r}, 'a', encoding='utf-8').write(str(os.getpid()) + '\\n')\n", encoding="utf-8", newline="\n")
+    return python
+
+
+def starts_of(python: Path) -> int:
+    """How often the Python of that environment has started since the environment was made."""
+    noted = python.parent.parent / STARTS
+    return len(set(noted.read_text(encoding="utf-8").split())) if noted.exists() else 0
+
+
+def with_pyyaml(python: Path, env: dict) -> None:
+    """Give that environment PyYAML, as the tests' own Python has it."""
+    where = run([python, "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"], python.parent, env)
+    assert where.returncode == 0, said(where)
+    shutil.copytree(Path(yaml.__file__).parent, Path(where.stdout.strip()) / "yaml")
+
+
+def a_project_for_copilot_with_the_kit(tmp: Path) -> tuple:
+    """A project set up for GitHub Copilot, the kit installed by an install script and `init` run: the project, and an environment with no PYTHONPATH."""
+    name, first, last = walk.installers()[0]
+    env = {name: value for name, value in {**os.environ, "GH_CONFIG_DIR": str(tmp / "no-gh-sign-in"), **NO_SIGN_IN}.items() if name != "PYTHONPATH"}
+    project = a_new_project(tmp, env, integration="copilot")
+    done = run([*first, project, *last], tmp, env)
+    assert done.returncode == 0, (name, said(done))
+    the_kits_own_commands(project, "lite", env)
+    return project, env
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_044_where_the_hooks_python_has_no_pyyaml_the_guard_hands_over_to_the_projects_own_venv(tmp_path):
+    project, env = a_project_for_copilot_with_the_kit(tmp_path)
+    words = the_guides_check()[1]
+    refused, allowed = as_copilot_hands_it(project, "edit", ROLES), as_copilot_hands_it(project, "create", "src/app.py")
+    bare = a_python_of_its_own(tmp_path / "a-python-with-no-package", env)
+
+    def off(done) -> bool:
+        return done.returncode == 0 and "guard" not in done.stdout + done.stderr
+
+    # No .venv in the project: the hook's Python cannot load the kit, there is no Python to hand over to, and the guard is off as it was.
+    assert off(by_hand(project, env, refused, words, python=bare)), "with no .venv in the project, the hook ends with 0 and says nothing"
+    alone = subprocess.run([str(bare), str(project / ".specify" / "extensions" / "agentic-team" / "scripts" / "guard.py")], cwd=str(project), env=env,
+                           input=json.dumps(refused), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert alone.returncode == 0 and alone.stderr.count("agentic path guard is not active: ") == 1, said(alone)
+
+    # A .venv with no PyYAML either: the guard hands over once, that Python cannot load the kit either and hands over to no third, and the call goes through.
+    its_own = a_python_of_its_own(project / ".venv", env)
+    before_it = starts_of(its_own)
+    assert off(by_hand(project, env, refused, words, python=bare)), "with a .venv that has no PyYAML, the hook ends with 0 and says nothing"
+    assert starts_of(its_own) == before_it + 1, "the guard started the project's .venv once, and that Python started no other"
+    before_it = starts_of(its_own)
+    assert off(by_hand(project, env, refused, words, python=its_own)), "the project's .venv as the hook's own Python, with no PyYAML: off as well"
+    assert starts_of(its_own) == before_it + 2, "the event script and the guard, each once: a Python does not hand over to itself"
+
+    # With PyYAML in the project's .venv, the hook's own Python still has none: the guard hands over, and judges.
+    with_pyyaml(its_own, env)
+    done = by_hand(project, env, refused, words, python=bare)
+    assert done.returncode == 2 and "agentic path guard: " in done.stderr and ROLES in done.stderr, said(done)
+    assert off(by_hand(project, env, allowed, words, python=bare)), "a write under src/ goes through"
+
+    # Where the hook starts the project's .venv itself, that Python judges and starts no second one: Spec Kit's event script, then the guard.
+    before_it = starts_of(its_own)
+    done = by_hand(project, env, refused, words, python=its_own)
+    assert done.returncode == 2 and "agentic path guard: " in done.stderr, said(done)
+    assert starts_of(its_own) == before_it + 2, "the event script and the guard, each once: the guard handed over to nothing"
+
+
+# ── REL-49: doctor says whether the path guard is on ────────────────────────────────────
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_045_doctor_says_whether_the_path_guard_is_on_and_ends_as_its_checks_end(tmp_path):
+    project, env = a_project_for_copilot_with_the_kit(tmp_path)
+    bare = a_python_of_its_own(tmp_path / "a-python-with-no-package", env)
+    starts = "python" if os.name == "nt" else "python3"      # the Python that Spec Kit writes into Copilot's hook for this system
+    assert copilots_hook(project)["powershell" if os.name == "nt" else "bash"].replace("& '", "").split()[0].strip("'") == starts
+
+    def doctor(first_on_the_path: Path) -> tuple:
+        """`doctor` and `doctor --json`, with that folder's Python the first on the path: what the first printed about the guard, and that the two end alike."""
+        with_it = {**env, "PATH": f"{first_on_the_path}{os.pathsep}{env['PATH']}"}
+        told = run([sys.executable, walk.KIT, "doctor"], project, with_it)
+        as_json = run([sys.executable, walk.KIT, "doctor", "--json"], project, with_it)
+        assert told.returncode == as_json.returncode, (said(told), said(as_json))
+        assert isinstance(json.loads(as_json.stdout), dict) and "guard" not in as_json.stdout, "doctor --json prints its checks alone"
+        assert told.stdout.count("\nThe path guard on this machine:\n") == 1, said(told)
+        about = told.stdout.split("\nThe path guard on this machine:\n")[1].splitlines()
+        assert about[-1] == ("  - This is what those Pythons do when `doctor` starts them from the project's root. No coding agent's runtime has run the guard "
+                             "(docs/limits.md)."), about
+        return about[:-1]
+
+    with_pyyaml_first, without_it_first = Path(sys.executable).parent, bare.parent
+    # The hook's Python has PyYAML: on.
+    assert doctor(with_pyyaml_first) == [f"  - GitHub Copilot: on. The hook in {COPILOT_HOOKS} starts `{starts}`, and that Python has PyYAML here."]
+    # It has none, and the project has no .venv: off, and what to do.
+    assert doctor(without_it_first) == [
+        f"  - GitHub Copilot: OFF. The hook in {COPILOT_HOOKS} starts `{starts}`, which has no PyYAML here, and the project has no `.venv` that has. The guard "
+        "lets every call through and says nothing. Install PyYAML for that Python, or make a `.venv` with PyYAML in the project's root."]
+    # A .venv without PyYAML changes nothing; with PyYAML in it, the guard hands over.
+    its_own = a_python_of_its_own(project / ".venv", env)
+    assert doctor(without_it_first)[0].startswith("  - GitHub Copilot: OFF. ")
+    with_pyyaml(its_own, env)
+    named = ".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python"
+    assert doctor(without_it_first) == [
+        f"  - GitHub Copilot: on, by a hand-over. The hook in {COPILOT_HOOKS} starts `{starts}`, which has no PyYAML here; the guard hands over to the "
+        f"project's `{named}`, which has."]
+    # A hook that names a program which is not there.
+    hooks = project / COPILOT_HOOKS
+    as_written = hooks.read_text(encoding="utf-8")
+    hooks.write_text(as_written.replace(f"'{starts}'", "'no-such-python'").replace(f"{starts} .specify", "no-such-python .specify"), encoding="utf-8", newline="\n")
+    assert doctor(with_pyyaml_first) == [
+        f"  - GitHub Copilot: OFF. The hook in {COPILOT_HOOKS} starts `no-such-python`, and no such program starts from the project's root. Claude Code then "
+        "stops no call; GitHub Copilot, by GitHub's reference, refuses every one."]
+    # No hook: not wired, and the lines that write it.
+    hooks.unlink()
+    assert doctor(with_pyyaml_first) == [
+        f"  - GitHub Copilot: not wired. No hook in {COPILOT_HOOKS} names the guard, so nothing runs it. `specify extension disable agentic-team` and "
+        '`specify extension enable agentic-team` (docs/install.md, "Install by name") write the hook.']
+
+
+# ── REL-47: the note the kit prints for GitHub Copilot ──────────────────────────────────
+
+COPILOTS_NOTE = ("judged by the pre-tool-use event script for file-writing tools, where Copilot runs the hook that Spec Kit writes for it; no run with Copilot "
+                 "has shown it, and the diff check after the run is the one that counts")
+
+
+def test_AC_043_the_kits_note_for_github_copilot_says_what_the_event_script_does_there(tmp_path, capsys):
+    root = team.a_team_project(tmp_path)
+    kit = root / ".specify" / "agentic" / "kit.yml"
+    kit.write_text(kit.read_text(encoding="utf-8").replace("- sequential", "- sequential\n  - claude\n  - copilot"), encoding="utf-8", newline="\n")
+    assert team.cli(root, "team", "render") == 0
+    capsys.readouterr()
+    assert team.cli(root, "team", "list") == 0
+    listed = capsys.readouterr().out
+    assert f"\nGitHub Copilot custom agents\n  tools: natively: the agent profile lists its tools\n  paths: {COPILOTS_NOTE}\n" in listed, listed
+    notes = team.run(root, "CK-AGENT-SPEC").notes
+    assert f"GitHub Copilot custom agents: write paths are {COPILOTS_NOTE}" in notes, notes
+    assert "not enforced by the runtime" not in listed + " ".join(notes), "Spec Kit writes a hook for GitHub Copilot that starts the guard"
+
+
+# ── REL-50: each bundle's archive under upstream's name as well ─────────────────────────
+
+def test_AC_046_a_release_holds_each_bundles_archive_under_upstreams_name_with_the_same_bytes(workshop):
+    out, version = built(workshop), kit_version()
+    sums = dict(reversed(line.split("  ", 1)) for line in (out / "SHA256SUMS").read_text(encoding="utf-8").splitlines())
+    catalog = json.loads((out / "bundles.json").read_text(encoding="utf-8"))["bundles"]
+    for name in BUNDLES:
+        the_kits, upstreams = out / f"bundle-{name}-{version}.zip", out / f"{name}-{version}.zip"
+        assert upstreams.read_bytes() == the_kits.read_bytes(), f"{name}: one archive under two names"
+        assert sums[upstreams.name] == sums[the_kits.name] == hashlib.sha256(upstreams.read_bytes()).hexdigest(), name
+        assert catalog[name]["download_url"].endswith(f"/v{version}/{the_kits.name}"), "the kit's own catalog keeps the name it had"
+
+
+@before.needs_spec_kit
+def test_AC_046_specify_bundle_build_gives_that_name_and_the_same_two_files(workshop, tmp_path):
+    out, version = built(workshop), kit_version()
+    for name, folder in BUNDLES.items():
+        done = walk.run(["specify", "bundle", "build", "--path", ROOT / "bundles" / folder, "--output", tmp_path / folder], tmp_path)
+        assert done.returncode == 0, (name, walk.said(done))
+        assert [path.name for path in (tmp_path / folder).glob("*.zip")] == [f"{name}-{version}.zip"], "the name that upstream's guide for a listing asks for"
+        with zipfile.ZipFile(tmp_path / folder / f"{name}-{version}.zip") as upstreams, zipfile.ZipFile(out / f"{name}-{version}.zip") as the_kits:
+            assert sorted(upstreams.namelist()) == sorted(the_kits.namelist()) == ["README.md", "bundle.yml"], name
+            for file in the_kits.namelist():
+                assert upstreams.read(file) == the_kits.read(file) == (ROOT / "bundles" / folder / file).read_bytes(), (name, file)
+
+
+# ── REL-51: a bundle's README says who it is for and how to start ───────────────────────
+
+WHO_IT_IS_FOR = {   # how each bundle's README begins to say who the bundle is for
+    "lite": "A team, or one person, that wants a coding agent's work to stop at human gates with little to set up. Lite needs three gates,",
+    "standard": "A team with several components and several owners, that wants every gate from the spec to the release. Standard needs seven gates,",
+    "regulated": "A team in a regulated field that has to show its evidence at a release. Regulated is Standard with a domain pack:",
+}
+
+
+def test_AC_047_each_bundles_readme_says_who_it_is_for_and_gives_the_guides_lines_and_the_first_steps():
+    section = re.search(r"^### Install by name\n(.*?)(?=^#{2,3} )", read("docs/install.md"), re.S | re.M).group(1)
+    lines = [line.split("  #")[0].rstrip() for line in section.splitlines() if line.startswith("specify ")]   # the guide's lines, without what it says beside them
+    catalogs = [line for line in lines if " catalog add " in line]
+    the_two = [line for line in lines if line.startswith(("specify extension disable ", "specify extension enable "))]
+    assert len(catalogs) == 5 and the_two == ["specify extension disable agentic-team", "specify extension enable agentic-team"], lines
+    for name, folder in BUNDLES.items():
+        readme = read(f"bundles/{folder}/README.md")
+        who = readme.split("\n**Who it is for.** ")[1].split("\n")[0]
+        assert who.startswith(WHO_IT_IS_FOR[folder]) and len(who.split()) >= 30, f"{folder}: the README says who the bundle is for, and what the profile asks"
+        by_name = readme.split("\n## Install by name\n")[1].split("\n## ")[0]
+        blocks = [block.split("\n```")[0].splitlines() for block in by_name.split("```bash\n")[1:]]
+        assert blocks == [[*catalogs, f"specify bundle install {name}"], the_two], f"{folder}: the install guide's lines, then the two that wire the guard"
+        first = readme.split("\n## First steps\n")[1].split("\n## ")[0]
+        for words in (f"python .specify/extensions/agentic/scripts/agentic.py init --profile {folder} --repository owner/name\n",
+                      "python .specify/extensions/agentic/scripts/agentic.py doctor\n", "whether the path guard is on, on this machine",
+                      "`/speckit.agentic.guide`"):
+            assert words in first, f"{folder}: the first steps do not have: {words}"
+        assert f"`specify bundle remove {name}`, after the line that takes the guard's hook out." in readme.split("\n## Remove\n")[1], folder
+        for gone in ("No release was published", "passed on Linux with 1.4.3 and with 1.4.8"):
+            assert gone not in readme, f"{folder}: the README still says: {gone}"
+
+
+# ── REL-52, REL-53: version 0.7.1 and what the documents say of it ──────────────────────
+
+def test_AC_048_every_part_carries_0_7_1_or_later_and_the_documents_say_what_the_release_mends():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    version, found = kit_version(), versions(ROOT)   # 0.7.1, or a later one once there is one: this test is not to stop the next release
+    assert tuple(int(number) for number in version.split(".")) >= (0, 7, 1) and not not_at(version, found) and len(found) == PLACES, \
+        "every part carries the release's version"
+    limits, adapters, guide, upgrade = (flat(read(rel)) for rel in ("docs/limits.md", "docs/adapters/agent-runtime.md", "docs/install.md", "docs/upgrade.md"))
+    guard = limits.split("- **The path guard works where the runtime has an event before each tool call")[1].split(" - **")[0]
+    for words in ("A project keeps all three until it has the newer release (`docs/upgrade.md`).",
+                  "`docs/install.md`, section 3, has a line that shows whether the guard is on. Since release 0.7.1 the guard hands over where the hook's Python has "
+                  "no PyYAML: it starts itself once more with the project's own `.venv`, if there is one, and ends as that Python ends.",
+                  "With no `.venv`, or one that has no PyYAML either, the guard is off as before, and no runtime says so.",
+                  "`doctor` does since that release, for the machine it runs on: whether a hook names the guard, which Python the hook starts, and whether that Python "
+                  "has PyYAML.",
+                  "with Pythons made for the trial and with a shell in the runtime's place; what `doctor` says is what those Pythons do when `doctor` starts them, and "
+                  "a runtime may start the hook otherwise."):
+        assert words in guard, f"docs/limits.md, on the path guard, does not say: {words}"
+    for words in ("Release 0.7.1 holds each bundle's archive under both names, with the same bytes, and each bundle's README says who the bundle is for, how to "
+                  "install it and how to start.",
+                  "What a listing still asks for is one session of a coding agent that uses an installed command, which has not been held."):
+        assert words in limits, f"docs/limits.md, on the listing, does not say: {words}"
+    assert ("turns it off without a word. Since release 0.7.1 the guard hands over to the project's own `.venv` where the hook's Python has no PyYAML, and "
+            "`doctor` says whether the guard is on, on the machine it runs on.") in adapters, "docs/adapters/agent-runtime.md does not say that the guard hands over"
+    start = guide.split("## Before you start")[1].split(" ## 1. ")[0]
+    assert ("while the hook's Python is missing. Since release 0.7.1 a guard whose Python has no PyYAML first hands over to the project's own `.venv`, where "
+            "there is one, and `doctor` says whether the guard is on.") in start, "docs/install.md, before the start, does not say that the guard hands over"
+    check = guide.split("## 3. Check")[1].split(" ## 4. ")[0]
+    assert ("the pipeline's page on GitHub has the runs since. Since release 0.7.1 `doctor` says the same of the hook as it stands in the project: whether a hook "
+            "names the guard, which Python it starts, and whether that Python has PyYAML on this machine. Where it has none, `doctor` says whether the "
+            "project's own `.venv` has, since the guard then hands over to it. It reports and does not fail for it: the code that `doctor` ends with is that "
+            "of its checks.") in check, "docs/install.md, section 3, does not say what `doctor` says of the guard"
+    by_name = upgrade.split("## From a release, by name")[1].split(" ## ")[0]
+    for words in ("**From release 0.7.0 to 0.7.1.** The update brings the newer guard: it reads an agent's name as GitHub Copilot gives it, it blocks Copilot's "
+                  "write where the guard itself fails, and where the hook's Python has no PyYAML it hands over to the project's own `.venv`.",
+                  "It brings `doctor`'s lines on the path guard, and the note for Copilot that `CK-AGENT-SPEC` and `team list` print.",
+                  "It leaves the hook as it was, and what the project wrote.",
+                  "release 0.7.1 was not published, so no project had been updated from one published release to the next; the kit's tests do it against a stand-in, "
+                  "between two releases built for it."):
+        assert words in by_name, f"docs/upgrade.md, on an update by name, does not say: {words}"
+
+
+# ── REL-54: the release workflow and the tests that are for Windows alone ───────────────
+
+def test_AC_049_the_release_workflow_leaves_out_by_name_the_tests_that_are_for_windows_alone():
+    # A test says of itself that it is for Windows alone in its reason for being skipped elsewhere. On the release workflow's Linux runner such a test
+    # would be a skipped one, and the workflow stops at a skipped test: so it names each of them, and no other.
+    for_windows_alone = sorted(
+        f"tests/test_release_by_name.py::{name}" for name, test in list(globals().items())
+        if name.startswith("test_") and any(mark.name == "skipif" and "on Windows alone" in str(mark.kwargs.get("reason", "")) for mark in getattr(test, "pytestmark", [])))
+    assert for_windows_alone and all("::test_AC_040_" in name for name in for_windows_alone), for_windows_alone
+    steps = {step.get("name"): step for step in load(WORKFLOWS_OF_THE_PIPELINE / "release.yml")["jobs"]["tested"]["steps"]}
+    script = steps["The tests of the release, none of them skipped"]["run"]
+    assert sorted(re.findall(r'--deselect "([^"]+)"', script)) == for_windows_alone, "the tests that the release workflow leaves out are the ones for Windows alone"
+    assert script.count("--deselect") == len(for_windows_alone) and 'grep -q "skipped" release-tests.txt' in script, "and a skipped test still stops the job"
+    command = " ".join(line.strip().rstrip("\\").strip() for line in script.splitlines() if not line.strip().startswith("#")).split(" if grep")[0]
+    assert command.startswith("python -m pytest tests/test_release_by_name.py -q -rs --deselect ") and command.endswith("| tee release-tests.txt"), command
+
+
+# ── REL-55: how the guard reads the call it is handed ───────────────────────────────────
+
+GUARDS_SCRIPT = ROOT / "extensions" / "agentic-team" / "scripts" / "guard.py"
+MARK = codecs.BOM_UTF8   # the three bytes EF BB BF: a byte order mark, as UTF-8 has it
+
+
+def test_AC_050_the_guard_reads_its_call_as_utf_8_with_or_without_a_byte_order_mark(tmp_path, monkeypatch, capsys):
+    root = team.a_team_project(tmp_path)
+    held, another = "packages/shared-lib/src/café.js", "services/orders/src/index.js"   # the first task's file, and the file of a task that nobody holds
+    tasks = root / "specs" / team.SPEC / "tasks.md"
+    tasks.write_text(tasks.read_text(encoding="utf-8").replace("packages/shared-lib/src/index.js", held), encoding="utf-8", newline="\n")
+    team.git(root, "commit", "-q", "-am", "the first task is on a file with a letter outside ASCII in its name")
+    team.work.create_from_tasks(team.ctx(root), team.SPEC)
+    team.work.claim(team.ctx(root), team.SPEC, "T001", team.IMPL)
+
+    def a_write_to(path: str) -> str:
+        return json.dumps({"tool_name": "Write", "tool_input": {"file_path": path}}, ensure_ascii=False)   # the letter as it is, and not as é
+
+    def handed(data: bytes, streams: str) -> tuple:
+        """The guard's script as Spec Kit's event script starts it, from the project's root with the call on standard input, under a Python whose
+        standard streams have that encoding: how it ended, and what it said."""
+        done = subprocess.run([sys.executable, str(GUARDS_SCRIPT)], cwd=str(root), env={**os.environ, "PYTHONIOENCODING": streams}, input=data,
+                              capture_output=True, timeout=300)
+        return done.returncode, (done.stdout + done.stderr).decode(streams, errors="replace")
+
+    # Spec Kit's event script hands the call on in UTF-8, whatever the system's own text is. cp1252 stands here for a system whose text is not UTF-8, as
+    # Windows is: there release 0.7.0's guard misread the task's own file and refused the write. And behind a byte order mark it read no call at all.
+    for streams in ("utf-8", "cp1252"):
+        for mark in (b"", MARK):
+            where = (streams, "behind a byte order mark" if mark else "with nothing in front of it")
+            code, words = handed(mark + a_write_to(ROLES).encode("utf-8"), streams)
+            assert code == 2 and "agentic path guard: " in words and "never by an agent's file tools" in words, (where, code, words)
+            assert handed(mark + a_write_to(held).encode("utf-8"), streams) == (0, ""), (where, "the task's own file, with a letter outside ASCII in its name")
+            code, words = handed(mark + a_write_to(another).encode("utf-8"), streams)
+            assert code == 2 and f"{another} is outside the declared paths of the work in progress" in words, (where, code, words)
+
+    # Bytes that are not UTF-8 are read as the system's own text, as every call was read before.
+    assert handed(a_write_to(held).encode("cp1252"), "cp1252") == (0, ""), "a call in the system's own text, which is not UTF-8"
+    # What is no JSON is judged as an empty call, as before: the guard ends with 0 and says nothing (docs/limits.md says so).
+    for no_call in (b"this is no call", MARK, b""):
+        assert handed(no_call, "utf-8") == (0, ""), no_call
+
+    # A text stream with no bytes under it, as a test's own; a terminal; and no standard input at all.
+    monkeypatch.setattr(sys, "stdin", io.StringIO("﻿" + a_write_to(ROLES)))
+    assert team.cli(root, "guard") == 2 and "agentic path guard: " in capsys.readouterr().err
+
+    class ATerminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    assert team.work.call_from(ATerminal("typed by a person")) == "{}" and team.work.call_from(None) == "{}", "at a terminal, and with no standard input, there is no call"
+
+
+@before.needs_spec_kit
+@pytest.mark.skipif(not walk.installers(), reason="no install script can run here: neither bash nor, on Windows, a PowerShell")
+def test_AC_050_through_spec_kits_event_script_a_call_behind_a_byte_order_mark_is_stopped_as_one_without(tmp_path):
+    project, env = a_project_for_copilot_with_the_kit(tmp_path)
+    call, words = the_guides_check()
+    as_bytes = json.dumps(call).encode("utf-8")
+    ends = {}
+    for name, data in (("with nothing in front of it", as_bytes), ("behind a byte order mark", MARK + as_bytes),
+                       ("behind one, with a carriage return and a line feed after it, as a PowerShell pipes a text", MARK + as_bytes + b"\r\n")):
+        done = subprocess.run([sys.executable, str(project / ".specify" / "events.py"), *words], cwd=str(project), env=env, input=data, capture_output=True,
+                              timeout=300)
+        ends[name] = (done.returncode, b"agentic path guard: " in done.stderr and ROLES.encode("ascii") in done.stderr)
+    assert set(ends.values()) == {(2, True)}, ends
+
+
+# ── REL-56: the Python that `doctor` asks ───────────────────────────────────────────────
+
+def test_AC_051_doctor_asks_the_python_that_a_shell_finds_on_the_path(tmp_path, monkeypatch):
+    from agentic_kit_team import guard_report as report
+
+    one, two, three = (tmp_path / name for name in ("one", "two", "three"))
+    for folder in (one, two, three):
+        folder.mkdir()
+    (two / "python.EXE").write_text("", encoding="utf-8")
+    assert report.first_on([str(one), str(two)], ["python.COM", "python.EXE"]) == str(two / "python.EXE"), "the folder that has it"
+    (one / "python.BAT").write_text("", encoding="utf-8")
+    assert report.first_on([str(one), str(two)], ["python.COM", "python.EXE", "python.BAT"]) == str(one / "python.BAT"), "a folder's place counts before a name's"
+    (one / "python.EXE").write_text("", encoding="utf-8")
+    assert report.first_on([str(one), str(two)], ["python.COM", "python.EXE", "python.BAT"]) == str(one / "python.EXE"), "in one folder, the names in their order"
+    (three / "python.EXE").mkdir()
+    assert report.first_on([str(three), str(two)], ["python.EXE"]) == str(two / "python.EXE"), "a folder of that name is no program"
+    assert report.first_on([str(three)], ["python.EXE"]) is None and report.first_on([], ["python.EXE"]) is None, "nowhere"
+    monkeypatch.chdir(two)
+    assert report.first_on(["", str(three)], ["python.EXE"]) is None, "an empty entry of the path is not the current folder"
+
+    # Windows' rules, on whatever system this runs: the folders of PATH in their order, the name with each ending of PATHEXT in its order, and a name
+    # that has an ending as it is.
+    as_windows = {"PATH": os.pathsep.join(["", str(three), str(one), str(two)]), "PATHEXT": os.pathsep.join([".COM", ".EXE", ".BAT"])}
+    assert report.where_a_shell_finds("python", windows=True, env=as_windows) == str(one / "python.EXE")
+    assert report.where_a_shell_finds("python.BAT", windows=True, env=as_windows) == str(one / "python.BAT")
+    assert report.where_a_shell_finds("no-such-python", windows=True, env=as_windows) is None
+    assert report.where_a_shell_finds("python", windows=True, env={"PATH": str(two)}) == str(two / "python.EXE"), "with no PATHEXT, the endings that Windows has"
+    assert report.where_a_shell_finds("python", windows=True, env={"PATHEXT": ".EXE"}) is None, "with no PATH, nowhere"
+
+    # This system's own rules. A stand-in under the name of the hook's Python is first on the path and ends with 3: it "has no PyYAML". The Python that
+    # asks has PyYAML. On Windows a program that started `python` by its bare name would get the Python next to itself, and the answer would be that
+    # one's: so it was in the release's first run there, and `doctor` said "on" for a guard that was off.
+    starts = "python" if os.name == "nt" else "python3"
+
+    def a_program_that_ends_with(code: int, folder: Path) -> Path:
+        folder.mkdir(exist_ok=True)
+        if os.name == "nt":
+            program = folder / f"{starts}.bat"
+            program.write_text(f"@exit /b {code}\r\n", encoding="ascii", newline="")
+        else:
+            program = folder / starts
+            program.write_text(f"#!/bin/sh\nexit {code}\n", encoding="ascii", newline="\n")
+            program.chmod(0o755)
+        return program
+
+    as_it_was = os.environ.get("PATH", "")
+    first = tmp_path / "first-on-the-path"
+    a_program_that_ends_with(3, first)
+    monkeypatch.setenv("PATH", f"{first}{os.pathsep}{as_it_was}")
+    found = report.where_a_shell_finds(starts)
+    assert found is not None and Path(found).parent == first, found
+    assert report.has_pyyaml(starts, tmp_path) is False, "the stand-in on the path is asked, and not the Python that asks"
+    a_program_that_ends_with(0, first)
+    assert report.has_pyyaml(starts, tmp_path) is True
+    assert report.has_pyyaml("no-such-python-anywhere", tmp_path) is None, "a name that the path does not have"
+
+    # What the search gives is what is started: a stand-in that the path does not have at all.
+    monkeypatch.setenv("PATH", as_it_was)
+    elsewhere = a_program_that_ends_with(3, tmp_path / "not-on-the-path")
+    monkeypatch.setattr(report, "where_a_shell_finds", lambda program: str(elsewhere))
+    assert report.has_pyyaml(starts, tmp_path) is False, "the file that the search gave is the one that is started"
+
+
+# ── REL-58: what the documents say of the release's first run on Windows ────────────────
+
+def test_AC_052_the_documents_say_what_the_first_run_on_windows_showed_and_what_mends_it():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    limits, guide, adapters, upgrade = (flat(read(rel)) for rel in ("docs/limits.md", "docs/install.md", "docs/adapters/agent-runtime.md", "docs/upgrade.md"))
+    point = limits.split("- **The release's first run on Windows found two faults, and both were mended before the release.**")[1].split(" - **")[0]
+    for words in ("It was the run of pull request 27, on GitHub's Windows runner, on 2026-12-15.",
+                  "`doctor` started the hook's Python by its bare name, and on Windows a program that does so gets the `python.exe` next to itself before the "
+                  "path is looked at, by Microsoft's documentation of `CreateProcess`.",
+                  "So `doctor` said \"on\" for a hook whose Python had no PyYAML. It now starts the file that a shell finds on the path.",
+                  "the line of `docs/install.md`, section 3, gave 0 under Windows PowerShell 5.1 with the guard on, and 2 under PowerShell 7.",
+                  "By reports of others, Windows PowerShell 5.1 puts a byte order mark in front of what it pipes to a program where the console's input code "
+                  "page is UTF-8, and PowerShell 7 does not.",
+                  "Behind such a mark the call was no JSON to the guard, which judged an empty call and let the write through; that much was tried on Linux, "
+                  "through Spec Kit's event script.",
+                  "The guard now reads the call as UTF-8, with or without the mark.",
+                  "The bytes themselves were not seen in that run: the kit's test now notes in its run's warnings what a PowerShell pipes.",
+                  "Where the system's own text is not UTF-8, as on Windows, the guard misread a file's name with a letter outside ASCII, and refused a write to "
+                  "the very file that the work in progress holds; tried on Linux, with Python's standard streams set to cp1252.",
+                  "A call that is no JSON at all still passes unjudged, and nothing says so.",
+                  "started with `-Command`, with the call on standard input, it stopped the write and came back as 1 under Windows PowerShell 5.1, and, by the "
+                  "order in which the test takes them, under PowerShell 7 before it.",
+                  "A hook's command pipes nothing, so no mark stood in front of that call.",
+                  "When this was written, on 2026-12-15, the mended tests had not run on Windows; the pipeline's page on GitHub has the runs since."):
+        assert words in point, f"docs/limits.md, on the release's first run on Windows, does not say: {words}"
+    check = guide.split("## 3. Check")[1].split(" ## 4. ")[0]
+    assert ("of its checks. The line for PowerShell first ran on GitHub's Windows runner, on 2026-12-15. Under PowerShell 7 it gave 2. Under Windows PowerShell "
+            "5.1 it gave 0 with the guard on: by reports of others that PowerShell puts a byte order mark in front of what it pipes where the console's input "
+            "code page is UTF-8, and the guard could not read a call behind one. Release 0.7.1's guard reads the call with or without the mark. Since that run "
+            "`doctor` asks the Python that a shell finds on the path: on Windows it had asked the Python that it ran in (`docs/limits.md`).") in check, \
+        "docs/install.md, section 3, does not say what its line for PowerShell gave in its first run"
+    assert ("let Copilot's through. The guard reads the call that a runtime hands it as UTF-8, with or without a byte order mark in front of it, since release "
+            "0.7.1. Release 0.7.0 read it as the system's own text: behind such a mark it judged an empty call, and on Windows it misread a file's name with a "
+            "letter outside ASCII (`docs/limits.md`). A call that is no JSON at all passes unjudged in both.") in adapters, \
+        "docs/adapters/agent-runtime.md does not say how the guard reads its call"
+    assert ("`team list` print. The newer guard also reads the call that a runtime hands it as UTF-8, with or without a byte order mark in front of it. It "
+            "leaves the hook as it was, and what the project wrote.") in upgrade, "docs/upgrade.md does not name the reading among what the update brings"
 
 
 # ── REL-21: a published release tried where it is published ─────────────────────────────
@@ -2208,7 +2745,7 @@ def test_AC_030_the_documents_give_the_guards_lines_and_say_what_was_tried_on_a_
     for words in ("- **The two lines after the bundle's wire the path guard.** The agent team's guard is a command that the coding agent's runtime runs before each tool "
                   "call: it blocks a file write outside the work in progress.",
                   "Spec Kit writes such an event into the agent's settings when an extension is added, and a bundle's install leaves that out: after `specify bundle "
-                  "install` alone, `.claude/settings.json` has no hook for the guard, and neither Spec Kit nor the kit's `doctor` says so.",
+                  "install` alone, `.claude/settings.json` has no hook for the guard, and Spec Kit does not say so; the kit's `doctor` does, since release 0.7.1.",
                   "Turned off and on again, the extension gets its hook, and `.specify/events.py`, which the hook calls; Spec Kit changes one list of its own beside "
                   "them, and nothing else.",
                   "After the install script the hook is there, since the script adds each extension by itself.",
@@ -2220,14 +2757,14 @@ def test_AC_030_the_documents_give_the_guards_lines_and_say_what_was_tried_on_a_
                   "(REL-29 to REL-31).",
                   "Spec Kit 1.4.3 and 1.5.0 write an extension's events into the coding agent's settings after `specify extension add`, `remove`, `enable`, `disable` and "
                   "`update`, after `specify init`, and in `specify integration upgrade`; nothing in their code for bundles does.",
-                  "So after `specify bundle install` alone the guard's hook is not in `.claude/settings.json`, and nothing says so: the install ends with 0, and the kit's "
-                  "`doctor` does not look at the agent's settings.",
+                  "So after `specify bundle install` alone the guard's hook is not in `.claude/settings.json`, and the install does not say so: it ends with 0. The "
+                  "kit's `doctor` says so since release 0.7.1; in release 0.7.0 it does not look at the agent's settings.",
                   "A write outside the work in progress is then caught at hand-off and in CI, after it was made.",
                   "The install guide's two lines after the bundle's write the hook, and the removal guide's first line takes it out; without that line a bundle's removal "
                   "leaves a hook that calls a command that is gone, which ends with 0 and blocks nothing.",
                   "Seen on 2026-12-14 on Linux, with both Spec Kit releases, against release 0.7.0 on GitHub, and for Claude Code.",
-                  "The install guide at the tag `v0.7.0` has no such lines, and the README that each bundle carries says nothing of it; a project that installed release "
-                  "0.7.0 gets the guard by the same two lines.",
+                  "The install guide at the tag `v0.7.0` has no such lines, and the README that each bundle carries in that release says nothing of it; since release "
+                  "0.7.1 each bundle's README has the two lines. A project that installed release 0.7.0 gets the guard by the same two lines.",
                   "`scripts/check_release.py` holds it for a release whose guide has the lines.",
                   "It is upstream's to change: a bundle's install and removal could refresh the events as an extension's do. On 2026-12-14, when this was written, nobody "
                   "had told upstream.",
@@ -2345,7 +2882,8 @@ def test_AC_039_the_documents_say_what_spec_kit_writes_for_github_copilot_and_wh
     adapters, guide, limits, remove, upgrade = (flat(read(rel)) for rel in ("docs/adapters/agent-runtime.md", "docs/install.md", "docs/limits.md", REMOVE, "docs/upgrade.md"))
     for words in ("| GitHub Copilot custom agents | `.github/agents/<id>.agent.md` | Enforced by the runtime: the profile's `tools` list | By the same event script, where "
                   "Spec Kit has written its `preToolUse` hook into `.github/hooks/speckit.json`: for the files that only people and kit commands write and for the paths "
-                  "of the work in progress. Not per agent: the guard reads an agent's name as Claude Code gives it. Copilot has not run it |",
+                  "of the work in progress. Per agent since release 0.7.1, which reads an agent's name as GitHub's reference says Copilot gives it; release 0.7.0 reads "
+                  "it as Claude Code gives it alone. Copilot has not run it |",
                   "For GitHub Copilot, Spec Kit 1.4.3 and 1.5.0 write the same event as a `preToolUse` hook into `.github/hooks/speckit.json`, with `python3` for bash "
                   "and `python` for PowerShell, and the same lines of the install guide write it after an install by name.",
                   "By GitHub's hooks reference Copilot's CLI and its cloud agent run such hooks, and by VS Code's documentation Copilot in VS Code does, as a preview.",
@@ -2353,13 +2891,12 @@ def test_AC_039_the_documents_say_what_spec_kit_writes_for_github_copilot_and_wh
                   "the call goes on. So under Copilot a hook whose Python is missing stops every tool call, where under Claude Code it stops none.",
                   "Run by hand with a call shaped as Copilot's, the hook stopped a write to `.specify/agentic/roles.yml` and let one under `src/` through. Copilot itself "
                   "has not run it.",
-                  "Three things in release 0.7.0 fall short of that, and wait for the next release (`docs/limits.md`). The note that `CK-AGENT-SPEC` and `team list` "
-                  "print for this runtime still reads \"not enforced by the runtime\". The guard reads an agent's name under Claude Code's key and not under Copilot's, "
-                  "so there no agent is held to its own write paths. And where the guard itself fails, it stops Claude Code's write and lets Copilot's through."):
+                  "Three things fell short of that in release 0.7.0, and release 0.7.1 mends them (`docs/limits.md`). The note that `CK-AGENT-SPEC` and `team list` "
+                  "print for this runtime read \"not enforced by the runtime\". The guard read an agent's name under Claude Code's key and not under Copilot's, "
+                  "so there no agent was held to its own write paths. And where the guard itself failed, it stopped Claude Code's write and let Copilot's through."):
         assert words in adapters, f"docs/adapters/agent-runtime.md does not say: {words}"
     assert "| Not enforced by the runtime |" not in adapters, "Spec Kit writes a hook for GitHub Copilot that starts the guard"
-    assert team.ag.RUNTIMES["copilot"]["enforces"]["paths"].startswith("not enforced by the runtime"), \
-        "the note that the kit prints for GitHub Copilot has changed: the documents say that it still reads so"
+    assert "wait for the next release" not in adapters + limits, "release 0.7.1 mends the three things"
 
     start = guide.split("## Before you start")[1].split(" ## 1. ")[0]
     assert ("Section 3 has a line that shows whether the guard is on. For GitHub Copilot the hook starts `python3` in bash and `python` in PowerShell, whatever the "
@@ -2395,9 +2932,10 @@ def test_AC_039_the_documents_say_what_spec_kit_writes_for_github_copilot_and_wh
                   "By the same documents Copilot's CLI and VS Code also read the hooks of a repository's `.claude/settings.json`, where Spec Kit writes the guard for "
                   "Claude Code; that hook names the project through the variable `CLAUDE_PROJECT_DIR`, and started by hand without it, it could not open its script "
                   "and ended with 2. Whether Copilot sets that variable was not found.",
-                  "Three things in release 0.7.0 fall short under Copilot, and wait for the next release: the note that `CK-AGENT-SPEC` and `team list` print for it "
-                  "still reads \"not enforced by the runtime\"; the guard reads an agent's name under Claude Code's key and not under Copilot's, so no agent is held to "
-                  "its own write paths there; and where the guard itself fails, it stops Claude Code's write and lets Copilot's through.",
+                  "Three things fell short under Copilot in release 0.7.0, and release 0.7.1 mends them: the note that `CK-AGENT-SPEC` and `team list` print for it "
+                  "read \"not enforced by the runtime\"; the guard read an agent's name under Claude Code's key and not under Copilot's, so no agent was held to its "
+                  "own write paths there; and where the guard itself failed, it stopped Claude Code's write and let Copilot's through. A project keeps all three until "
+                  "it has the newer release (`docs/upgrade.md`).",
                   "All of this was run by hand on 2026-12-14 on Linux, with calls shaped as Copilot's, or read in those documents; Copilot has run none of it.",
                   "and for Claude Code. Later that day the same was seen for GitHub Copilot, against a stand-in for GitHub: there the hook is in "
                   "`.github/hooks/speckit.json`. And a bundle's update was tried against the stand-in: it leaves the hook as it was, wired or not. No other integration "
@@ -2415,3 +2953,64 @@ def test_AC_039_the_documents_say_what_spec_kit_writes_for_github_copilot_and_wh
                             ("docs/upgrade.md", upgrade, "leaves the agent's events as they were (`docs/install.md`, \"Install by name\"). That was not tried."),
                             ("docs/install.md", guide, "for Claude Code alone")):
         assert gone not in text, f"{rel} still says: {gone}"
+
+
+# ── REL-41, REL-42, REL-43: the documents ───────────────────────────────────────────────
+
+def test_AC_041_the_guide_has_the_line_for_powershell_and_the_limits_say_what_powershell_does_with_the_guards_exit_code():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    # One line for each shell, and they hand the event script the same call and the same words.
+    (_, bashs_python, bashs_call, bashs_words), (line, powershells_python, call, words) = the_guides_checks()
+    assert (call, words) == (bashs_call, bashs_words), "the line for PowerShell hands the hook what the line for bash hands it"
+    assert (bashs_python, powershells_python) == ("python3", "python"), "the Pythons that Spec Kit writes for bash and for PowerShell"
+    guide = read("docs/install.md")
+    assert f"In PowerShell, on Windows:\n```powershell\n{line}\n```\n" in guide, "the line for PowerShell stands in a block of its own"
+
+    check = flat(guide.split("## 3. Check")[1].split("\n## 4. ")[0])
+    for words in ("would then refuse every tool call (`docs/limits.md`). The line for PowerShell starts Python itself, so it prints 2 where the guard is on. A hook's "
+                  "command that PowerShell starts with `-Command` gives 1 back in that case.",
+                  "(`docs/limits.md`). When this was written, on 2026-12-14, the line for PowerShell had been run nowhere; a test of the kit runs it on Windows, "
+                  "and the pipeline's page on GitHub has the runs since."):
+        assert words in check, f"docs/install.md, section 3, does not say: {words}"
+
+    limits = flat(read("docs/limits.md"))
+    for words in ("Copilot has run none of it. The kit's tests of it ran on Windows and on macOS that day as well, in the run of pull request 26, and passed.",
+                  "On Windows the hook's `powershell` command is the one that runs.",
+                  "Where PowerShell is started with `-Command`, a program's exit code other than 0 or 1 comes back as 1, by Microsoft's documentation of both "
+                  "PowerShells: the guard's 2 would reach the runtime as 1. By GitHub's reference that refuses the call as well.",
+                  "On a person's own Windows machine, on 2026-12-14, with Windows PowerShell 5.1 and no file of the kit: `python` was Python 3.12 with PyYAML, a "
+                  "program that PowerShell started received what was piped to PowerShell, and a program's 2 came back as 1.",
+                  "A test now starts the hook's command under each PowerShell that a Windows has, and holds each to that 1. When this was written it had run "
+                  "nowhere, for want of a PowerShell where it was written; the pipeline's page on GitHub has the runs since."):
+        assert words in limits, f"docs/limits.md does not say: {words}"
+
+
+def test_AC_042_the_documents_say_what_vs_codes_local_harness_does_with_a_hook_that_ends_with_1():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    # The limits: after what GitHub's reference does with a 1, and before what the person's machine showed.
+    limits = flat(read("docs/limits.md"))
+    harnesses = ("By GitHub's reference that refuses the call as well. VS Code's documentation, read on 2026-12-14, tells apart the harnesses that run an agent "
+                 "there. For its Copilot harness it points to GitHub's reference. Its Local harness, which it calls deprecated and to be removed by February 2027, "
+                 "stops a call where a hook ends with 2, and where a hook ends with any other code but 0 it warns and goes on: there a refusal that arrives as 1 would "
+                 "not stop the write, and a hook whose Python is missing would stop no call. How either harness starts the hook's command on Windows is in none "
+                 "of these documents, and no session in VS Code has run the hook. On a person's own Windows machine, on 2026-12-14,")
+    assert harnesses in limits, f"docs/limits.md does not say: {harnesses}"
+
+    # The document on agent runtimes: in short, after what it says of Copilot, with the way to the limits.
+    runtimes = flat(read("docs/adapters/agent-runtime.md"))
+    in_short = ("So under Copilot a hook whose Python is missing stops every tool call, where under Claude Code it stops none. Run by hand with a call shaped as "
+                "Copilot's, the hook stopped a write to `.specify/agentic/roles.yml` and let one under `src/` through. Copilot itself has not run it. VS Code's "
+                "documentation, read on 2026-12-14, tells its harnesses apart. For the Copilot harness it points to GitHub's reference. The Local harness, which "
+                "it calls deprecated, stops a call for a hook that ends with 2 and only warns for any other code but 0, so what is said here of any other code "
+                "does not hold under it (`docs/limits.md`). Three things fell short of that in release 0.7.0,")
+    assert in_short in runtimes, f"docs/adapters/agent-runtime.md does not say: {in_short}"
+
+    # The install guide, section 3: after the 1 that -Command gives back.
+    check = flat(read("docs/install.md").split("## 3. Check")[1].split("\n## 4. ")[0])
+    what_follows = ("gives 1 back in that case. By GitHub's reference Copilot refuses the call for a 1 as well; a runtime that stops a call for 2 alone, as VS "
+                    "Code's documentation says of its Local harness, would let the write go on (`docs/limits.md`). When this was written, on 2026-12-14,")
+    assert what_follows in check, f"docs/install.md, section 3, does not say: {what_follows}"

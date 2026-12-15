@@ -13,9 +13,9 @@ import yaml
 from agentic_kit import core
 from agentic_kit.core import KIT_DIR, KitError
 
-from . import agents, checks_team, context, golden, ops, sample, tools, work
+from . import agents, checks_team, context, golden, guard_report, ops, sample, tools, work
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 core.SAMPLE_HOOKS.append(sample.extend_sample)
 core.FIXTURE_HOOKS.append(sample.fixtures)
@@ -34,6 +34,7 @@ def brief_hook(ctx, spec: str, gate: str) -> list[tuple[str, list[str]]]:
 core.BRIEF_HOOKS.append(brief_hook)
 core.ARTIFACT_HOOKS.append(work.artifact_paths)
 core.IMPLEMENTATION_HOOKS.append(checks_team.implementation)
+core.DOCTOR_HOOKS.append(lambda ctx: guard_report.section(ctx.src.root))   # whether the path guard is on, on this machine (REL-49)
 
 TEAM_CHECKS = ["CK-AGENT-SPEC", "CK-WORKITEM", "CK-PATH-LOCK", "CK-PATH-DIFF", "CK-REWORK-LIMIT", "CK-BUDGET",
                "CK-AUTHOR-NEQ-VERIFIER", "CK-CRED", "CK-GOLDEN", "CK-CONTEXT", "CK-TOOL-ALLOWLIST",
@@ -347,7 +348,7 @@ def cmd_golden(args) -> int:
 
 def cmd_guard(args) -> int:
     """Decide one tool call from a pre-tool-use event. Exit 2 with the reason on stderr blocks it."""
-    raw = sys.stdin.read() if not sys.stdin.isatty() else "{}"
+    raw = work.call_from(sys.stdin)   # as UTF-8, with or without a byte order mark in front of it (REL-55)
     try:
         payload = json.loads(raw or "{}")
     except ValueError:
@@ -355,8 +356,7 @@ def cmd_guard(args) -> int:
     try:
         allowed, reason = work.guard(Path(args.root), payload if isinstance(payload, dict) else {})
     except Exception as exc:  # noqa: BLE001 - a broken guard must not silently allow a write
-        tool = str((payload or {}).get("tool_name") or "").lower()
-        if tool in work.WRITE_TOOLS:
+        if work.tool_of(payload if isinstance(payload, dict) else {}) in work.WRITE_TOOLS:   # in each runtime's form of a call (REL-46)
             return _err(f"agentic path guard failed and blocked this write: {exc}", 2)
         return 0
     if not allowed:

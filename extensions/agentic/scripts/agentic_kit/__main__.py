@@ -103,6 +103,12 @@ def cmd_doctor(args) -> int:
         if any(r.findings for r in results if r.check == "CK-ENFORCE-SETUP"):
             print("  - Until the items above are fixed, approver rules (GOV-6, GOV-7, GOV-16) are convention, not enforcement.")
         print("  - Identity binding protects only while the agent cannot use an approver's credentials.")
+        from .core import DOCTOR_HOOKS
+        for hook in DOCTOR_HOOKS:   # what holds on this machine and not in the repository: said, and never part of the code `doctor` ends with
+            for heading, lines in hook(ctx):
+                print(f"\n{heading}")
+                for line in lines:
+                    print(f"  - {line}")
     return code
 
 
