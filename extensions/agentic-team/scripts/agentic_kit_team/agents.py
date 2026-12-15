@@ -53,7 +53,8 @@ RUNTIMES = {
         "tools": {"read": ["read"], "search": ["search"], "edit": ["edit"], "run": ["execute"], "web": ["web"], "agent": ["agent"]},
         "models": {},
         "enforces": {"tools": "natively: the agent profile lists its tools",
-                     "paths": "not enforced by the runtime; the diff check after the run is the one that counts",
+                     "paths": "judged by the pre-tool-use event script for file-writing tools, where Copilot runs the hook that Spec Kit writes for it; "
+                              "no run with Copilot has shown it, and the diff check after the run is the one that counts",
                      "model": "not set: the profile inherits the default model unless kit.yml maps a class to a model"},
     },
     "sequential": {

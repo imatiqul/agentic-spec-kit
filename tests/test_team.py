@@ -728,7 +728,7 @@ def test_the_note_on_write_paths_reads_as_a_sentence_for_every_runtime(proj):
     assert result.ok
     said = dict(note.split(": ", 1) for note in result.notes)
     assert said["Claude Code subagents"].startswith("write paths are enforced by the pre-tool-use event script")
-    assert said["GitHub Copilot custom agents"].startswith("write paths are not enforced by the runtime;")
+    assert said["GitHub Copilot custom agents"].startswith("write paths are judged by the pre-tool-use event script for file-writing tools, where Copilot runs the hook")
     assert said["Sequential single-agent mode"].startswith("write paths are enforced by the event script only where")
     assert len(said) == 3 and all("diff check" in text for text in said.values()), "each names what catches a write the runtime let through"
 

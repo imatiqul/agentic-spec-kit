@@ -608,10 +608,19 @@ def _toplevel(cwd: Path) -> Path:
     return Path(top).resolve() if top else cwd.resolve()
 
 
+def tool_of(payload: dict) -> str:
+    """The tool a call names, in lower case: Claude Code gives it under tool_name, GitHub Copilot under toolName."""
+    return str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "").lower()
+
+
+def agent_of(payload: dict) -> str:
+    """The agent a call names, if any: Claude Code gives it under agent_type, GitHub Copilot under agentType (REL-45)."""
+    return str(payload.get("agent_type") or payload.get("agentType") or "")
+
+
 def guard(cwd: Path, payload: dict) -> tuple[bool, str]:
     """Decide one tool call. (allowed, reason). Only file-writing tools are judged; a shell command is not parsed."""
-    tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
-    if tool.lower() not in WRITE_TOOLS:
+    if tool_of(payload) not in WRITE_TOOLS:
         return True, ""
     args = payload.get("tool_input") or payload.get("toolArgs") or payload.get("input") or {}
     if isinstance(args, str):
@@ -630,7 +639,7 @@ def guard(cwd: Path, payload: dict) -> tuple[bool, str]:
     ctx = context(primary)
     full = (top / target).resolve() if not Path(str(target)).is_absolute() else Path(str(target)).resolve()
     specs = ag.load(ctx)
-    agent = str(payload.get("agent_type") or "")
+    agent = agent_of(payload)
     mine = [i for i in items(ctx) if i.get("state") in ("in-progress", "rework")
             and (workdir(ctx, i) == top if i.get("worktree") else top == primary)]
     try:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build what a release of the kit publishes (REL-9 and REL-10, docs/design/release-by-name.md).
+"""Build what a release of the kit publishes (REL-9, REL-10 and REL-50, docs/design/release-by-name.md).
 
     python scripts/build_release.py --out dist
     python scripts/build_release.py --out dist --base https://127.0.0.1:8443/owner/name     for a stand-in host
@@ -11,6 +11,7 @@ Into the folder, which must be new or empty:
     workflow-<id>-<version>.yml     each workflow's workflow.yml
     step-<id>-<version>-step.yml, step-<id>-<version>-init.py     the step's step.yml and __init__.py
     bundle-<id>-<version>.zip       each bundle's bundle.yml and README.md
+    <id>-<version>.zip              the same bytes under the name `specify bundle build` gives, which upstream's guide for a listing asks for
     extensions.json, presets.json, workflows.json, steps.json, bundles.json     the catalogs Spec Kit reads
     SHA256SUMS                      every other file with its SHA-256, as `sha256sum --check` reads it
 
@@ -128,8 +129,9 @@ def release(kit: Path, base: str) -> dict[str, bytes]:
             "sha256": {"step.yml": step_digest, "__init__.py": init_digest}, "license": part.get("license") or LICENSE}
     for folder, manifest in manifests("bundles", "bundle.yml"):
         part, provides = manifest["bundle"], manifest.get("provides") or {}
-        address, digest = add(f"bundle-{part['id']}-{version}.zip",
-                              packed([(name, (folder / name).read_bytes()) for name in ("README.md", "bundle.yml")]))
+        both = packed([(name, (folder / name).read_bytes()) for name in ("README.md", "bundle.yml")])
+        address, digest = add(f"bundle-{part['id']}-{version}.zip", both)   # the name the kit's own catalog gives
+        add(f"{part['id']}-{version}.zip", both)                           # and upstream's name for a bundle's file (REL-50)
         catalogs["bundles"][part["id"]] = {
             "name": part["name"], "id": part["id"], "version": version, "role": part["role"], "description": part["description"],
             "author": part["author"], "license": part.get("license") or LICENSE, "download_url": address, "sha256": digest,

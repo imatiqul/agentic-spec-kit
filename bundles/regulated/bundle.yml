@@ -6,7 +6,7 @@ schema_version: "1.0"
 bundle:
   id: "agentic-regulated"
   name: "Agentic Spec Kit — Regulated"
-  version: "0.7.0"
+  version: "0.7.1"
   role: "developer"
   description: "The Regulated profile of agentic-spec-kit with the HIPAA pack: seven extensions, the Regulated preset, the gate step and the three lifecycle workflows. Human approval gates bound to identity and evidence, enforced by deterministic checks."
   author: "Atiqul Islam"
@@ -20,33 +20,33 @@ requires:
 provides:
   extensions:
     - id: "agentic"
-      version: "0.7.0"
+      version: "0.7.1"
     - id: "agentic-hipaa"
-      version: "0.7.0"
+      version: "0.7.1"
     - id: "agentic-system"
-      version: "0.7.0"
+      version: "0.7.1"
     - id: "agentic-quality"
-      version: "0.7.0"
+      version: "0.7.1"
     - id: "agentic-product"
-      version: "0.7.0"
+      version: "0.7.1"
     - id: "agentic-connect"
-      version: "0.7.0"
+      version: "0.7.1"
     - id: "agentic-team"
-      version: "0.7.0"
+      version: "0.7.1"
   presets:
     - id: "agentic-regulated"
-      version: "0.7.0"
+      version: "0.7.1"
       priority: 10        # upstream's default: lower comes first
       strategy: "wrap"    # as the preset wraps the core spec template
   steps:
     - id: "agentic-gate"
-      version: "0.7.0"
+      version: "0.7.1"
   workflows:
     - id: "agentic-sdd"
-      version: "0.7.0"
+      version: "0.7.1"
     - id: "agentic-sdd-team"
-      version: "0.7.0"
+      version: "0.7.1"
     - id: "agentic-sdd-sequential"
-      version: "0.7.0"
+      version: "0.7.1"
 
 tags: ["governance", "human-in-the-loop", "regulated"]

@@ -118,7 +118,7 @@ def test_AC_011_the_rehearsal_of_the_release_holds_the_files_of_the_call_and_not
 
     version = release.kit_version()
     files = [f"dist/{name}" for name in release.release_files(version)]
-    assert len(files) == 25 and files[0] == "dist/SHA256SUMS", "as Python sorts them, and as the shell lists them on GitHub's Linux runner"
+    assert len(files) == 28 and files[0] == "dist/SHA256SUMS", "as Python sorts them, and as the shell lists them on GitHub's Linux runner"
     as_on_macos = sorted(files, key=str.lower)   # where the locale takes no notice of case: run 49046541208, 2026-12-13
     assert as_on_macos != files and as_on_macos.index("dist/SHA256SUMS") == as_on_macos.index("dist/presets.json") + 1
     for order in (files, as_on_macos, files[::-1]):
@@ -129,7 +129,7 @@ def test_AC_011_the_rehearsal_of_the_release_holds_the_files_of_the_call_and_not
     assert release.not_the_release([*as_on_macos, files[0]], version) == ["2 times: dist/SHA256SUMS"]
     assert release.not_the_release([name.removeprefix("dist/") for name in files], version)[0] == "missing: dist/SHA256SUMS", "the files of dist/, by that path"
     nothing = release.not_the_release([], version)
-    assert len(nothing) == 25 and all(line.startswith("missing: dist/") for line in nothing)
+    assert len(nothing) == 28 and all(line.startswith("missing: dist/") for line in nothing)
 
     # The rehearsal itself uses that comparison on the words `gh` was called with, and no longer the list as Python sorts it.
     rehearsal = (ROOT / "tests" / "test_release_by_name.py").read_text(encoding="utf-8")
