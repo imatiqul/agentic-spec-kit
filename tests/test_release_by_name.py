@@ -1011,9 +1011,10 @@ def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_again
     by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
     for words in ("- **Release 0.7.0 is published since 2026-12-13.**", "the draft that the release job made was published that day at 04:20 UTC, at the owner's word",
                   "It holds 25 files", "each has the SHA-256 that `SHA256SUMS` lists",
-                  "that list is the one a build of the tagged commit gives. Nothing is signed. It is the one release there is",
-                  "no update from one published release to the next has run against GitHub",
-                  "- **The release job has run twice, on 2026-12-13, and passed both times.**", "Run 49059479847", "run 49061437210 made the draft that was published",
+                  "that list is the one a build of the tagged commit gives. Nothing is signed. Until 2026-12-16 it was the one release there was",
+                  "the next point has release 0.7.1, and the first updates from one published release to the next.",
+                  "- **The release job ran twice on 2026-12-13 and once on 2026-12-16, and passed each time.**", "Run 49059479847",
+                  "run 49061437210 made the draft that was published",
                   "the 18 tests of the release passed with none skipped", "both jobs built the same 25 files",
                   "What has not run on GitHub is a step that stops the job", "are held by the rehearsal alone",
                   "- **Installing by name runs against a stand-in in the pipeline, and ran against GitHub itself on 2026-12-13: by hand on Linux, "
@@ -1023,7 +1024,7 @@ def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_again
                   "A log of the requests, taken later that day, shows the first way: Spec Kit asked GitHub's API twice for each archive and each workflow, "
                   "and took the step's two files and the catalogs from their own addresses.",
                   "The same evening the release check installed the three bundles from GitHub on Windows and on macOS as well; the point on the script, below, has that run.",
-                  "Not tried against GitHub: an update, since there is one release."):
+                  "An update was not tried against GitHub until 2026-12-16, when there was a second release: the point on release 0.7.1, above, has it."):
         assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
     for words in ("- **Until 2026-12-13 no release was published, and the repository had no tag.** Release 0.7.0 is published since that day.",
                   "- **A bundle installs by its name from a release, and the first one, 0.7.0, is published since 2026-12-13.**"):
@@ -1032,8 +1033,7 @@ def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_again
     assert ("Until 2026-12-13 none of it had run against GitHub, since no release was published. That day release 0.7.0 was, and the lines above installed the Lite "
             "bundle and the MCP extension, with Spec Kit 1.5.0 and with 1.4.3, and the Standard and Regulated bundles, with 1.5.0, from GitHub itself, on Linux: file "
             "for file what the kit has at the tag.") in guide, "docs/install.md does not say what ran against GitHub"
-    assert ("Release 0.7.0 is published since 2026-12-13. It is the one release there is, so no update from one published release to the next has run "
-            "against GitHub.") in upgrade, "docs/upgrade.md does not say that a release is published"
+    assert "Release 0.7.0 is published since 2026-12-13, and release 0.7.1 since 2026-12-16." in upgrade, "docs/upgrade.md does not say that a release is published"
     assert ("Until 2026-12-13 no release was published, so the first way is the one that had been used; release 0.7.0 is published since that day") in upgrade, \
         "docs/upgrade.md, at its head, does not say that a release is published"
     assert "release 0.7.0 is published since 2026-12-13. |" in readme and "The workflow first ran on 2026-12-13, twice, for release 0.7.0, and passed both times. |" in readme
@@ -1071,7 +1071,8 @@ def test_AC_008_the_documents_say_how_to_install_and_update_by_name_and_what_has
         assert words in upgrade, words
 
     limits = " ".join(read("docs/limits.md").split())
-    for words in ("Release 0.7.0 is published since 2026-12-13", "The release job has run twice", "Every part carries the kit's one version"):
+    for words in ("Release 0.7.0 is published since 2026-12-13", "Release 0.7.1 is published since 2026-12-16",
+                  "The release job ran twice on 2026-12-13 and once on 2026-12-16", "Every part carries the kit's one version"):
         assert words in limits, words
     for gone in ("No bundle installs by its name", "Each part has a version of its own"):
         assert gone not in limits, gone
@@ -2220,6 +2221,123 @@ def test_AC_052_the_documents_say_what_the_first_run_on_windows_showed_and_what_
             "leaves the hook as it was, and what the project wrote.") in upgrade, "docs/upgrade.md does not name the reading among what the update brings"
 
 
+# ── REL-60 to REL-62: release 0.7.1 is published, and what ran against GitHub ───────────
+
+SUMS_OF_0_7_1 = "f3907d410555b578258518f74d36085520f2d8f98d85cde85783d669d5743050"   # of the list of release 0.7.1's 28 files, as the release job printed it
+
+
+def test_AC_057_the_documents_say_that_release_0_7_1_is_published_and_what_ran_against_github():
+    def flat(text: str) -> str:
+        return " ".join(text.split())
+
+    limits, guide, upgrade, readme, notes = (flat(read(rel)) for rel in ("docs/limits.md", "docs/install.md", "docs/upgrade.md", "README.md", "docs/release-notes.md"))
+    by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
+
+    # REL-60: the release itself.
+    point = by_name.split("- **Release 0.7.1 is published since 2026-12-16.**")[1].split(" - **")[0]
+    for words in ("The owner pushed the tag `v0.7.1` on the head of `main` that day at 00:48 UTC, and published the draft that the release job made at 01:14 UTC.",
+                  "It holds 28 files.",
+                  f"the list that the job printed has the SHA-256 `{SUMS_OF_0_7_1}`, a clone of the tag builds the same list byte for byte, and the SHA-256 that "
+                  "GitHub shows for each file of the draft gives that list again.",
+                  "Downloaded from GitHub a minute after the publishing, each file has the SHA-256 that `SHA256SUMS` lists. Nothing is signed.",
+                  "The publishing started the release check by itself, which no publishing had done before: the point on the script, below, has that run.",
+                  "Six projects that had installed release 0.7.0 by name from GitHub, before the publishing, were then updated to release 0.7.1 as "
+                  "`docs/upgrade.md` gives the lines, on Linux: the three bundles, each with Spec Kit 1.5.0 and with 1.4.3.",
+                  "They are the first updates from one published release to the next.",
+                  "In five of them the update ran within the hour for which Spec Kit keeps a catalog: it ended with 1 and Spec Kit's words on a version that the "
+                  "catalog has no release for, and went through once the four cache folders were removed.",
+                  "In a copy of one of them, put back to its state with release 0.7.0, that first try changed no file.",
+                  "In the sixth the update ran after the hour, with nothing removed, and went through at once.",
+                  "After each update every part was the kit's at the tag `v0.7.1`, file for file; the hook and what the project had written were as before; and "
+                  "the guard stopped a write that came behind a byte order mark, which release 0.7.0's guard had let through in the same project.",
+                  "GitHub answered that machine's requests as signed in: asked for its allowance, it gave 15,000 requests an hour, where a person without a "
+                  "sign-in gets 60. So GitHub's limit could refuse no line there.",
+                  "Not tried: an update against GitHub on Windows or on macOS, and an update that GitHub refuses for its limit."):
+        assert words in point, f"docs/limits.md, on release 0.7.1, does not say: {words}"
+    for words in ("Run 49686870953, on 2026-12-16, was on the tag `v0.7.1`, which stood on the head of `main`: the 60 tests of the release passed, with one left "
+                  "out by its name and none skipped, and both jobs built the same 28 files.",
+                  "It was the job's first run since a test for Windows alone is left out by its name (REL-54).",
+                  "What has not run on GitHub is a step that stops the job",
+                  "On 2026-12-16 both were seen against GitHub, between release 0.7.0 and release 0.7.1, on Linux: within the hour `specify bundle update` "
+                  "stopped in five projects, the three bundles with Spec Kit 1.5.0 and the Lite and Regulated bundles with 1.4.3, and went through with the "
+                  "folders removed; after the hour it went through as it is, for the Standard bundle with 1.4.3; and `specify extension update agentic-mcp`, "
+                  "answered with `y`, moved the MCP server to the newer release, with both Spec Kit releases.",
+                  "Its third run, on 2026-12-16, was the first that a publishing started: the owner published release 0.7.1 at 01:14 UTC, and run 49690885507 "
+                  "began three seconds later, for the tag `v0.7.1`.",
+                  "All six jobs passed, on Linux, Windows and macOS, each with Spec Kit 1.4.3 and with 1.5.0: in each the three bundles installed by name from "
+                  "GitHub, file for file what the kit has at the tag, the guide's two lines wired the path guard, and every part was removed again.",
+                  "In three of the jobs, on Linux with both Spec Kit releases and on Windows with 1.4.3, GitHub refused the Regulated bundle's install for its "
+                  "limit, and the same line, run once more, installed: since that run the second try has met GitHub's own refusal."):
+        assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
+
+    assert ("On 2026-12-16 release 0.7.1 was published, and the publishing started the release check by itself: the lines above installed the three bundles from "
+            "GitHub on Linux, Windows and macOS, each with Spec Kit 1.5.0 and with 1.4.3, file for file what the kit has at the tag `v0.7.1`. In three of the six "
+            "jobs GitHub refused one install for its limit, and the same line, run once more, installed (`docs/limits.md`).") in guide, \
+        "docs/install.md does not say what ran against GitHub when release 0.7.1 was published"
+    assert "release 0.7.0 is published since that day (`docs/limits.md`). Release 0.7.1 is published since 2026-12-16." in upgrade
+    assert ("A bundle installs by its name from a published release of the kit; the newest, 0.7.1, is published since 2026-12-16, and release 0.7.0 is published "
+            "since 2026-12-13. |") in readme, "README.md does not name the newest release"
+    assert ('(`docs/install.md`, "Install by name"); release 0.7.0 is published since 2026-12-13. Release 0.7.1 is published since 2026-12-16.') in notes
+
+    # REL-61: what the second run of pull request 27 showed.
+    first_run = limits.split("- **The release's first run on Windows found two faults, and both were mended before the release.**")[1].split(" - **")[0]
+    for words in ("They ran there later that day, in the pull request's second run and in the run of `main` after the merge, and passed.",
+                  "Those runs showed the bytes: with the console's input code page 65001, the text `{\"x\":1}` piped to Python arrived under PowerShell 7 as it "
+                  "was sent, with the line end that PowerShell adds, and under Windows PowerShell 5.1 behind the three bytes `EF BB BF`.",
+                  "So since those runs the byte order mark is from a run, on GitHub's Windows runner, and no longer from reports alone.",
+                  "In the same runs the install guide's line gave 2 and the guard's reason under both PowerShells, `doctor` said that the guard is off where the "
+                  "first Python on the path has no PyYAML, and the test took each PowerShell through every step of the hook's command."):
+        assert words in first_run, f"docs/limits.md, on the release's first run on Windows, does not say: {words}"
+    check = guide.split("## 3. Check")[1].split(" ## 4. ")[0]
+    assert ("In the pull request's second run, the same day, the line gave 2 under both PowerShells, and the kit's test noted what each pipes: with the console's "
+            "input code page 65001, Windows PowerShell 5.1 put the three bytes of a byte order mark in front of the text, and PowerShell 7 put nothing "
+            "there.") in check, "docs/install.md, section 3, does not say what the second run showed"
+
+    # REL-62: what an update between two published releases changed and left.
+    by_a_name = upgrade.split("## From a release, by name")[1].split(" ## What an update changes, as seen")[0]
+    for words in ("Release 0.7.1 was published on 2026-12-16, and six projects that had installed release 0.7.0 by name from GitHub were updated that day: \"What "
+                  "an update changes, as seen\", below, has what the update changed and what it left.",
+                  "Tried against GitHub on 2026-12-16, on Linux, between release 0.7.0 and release 0.7.1, in six projects: the three bundles, each with Spec Kit "
+                  "1.5.0 and with 1.4.3.",
+                  "In five of them the update ran about 17 minutes after the project had read its catalogs, and about 3 minutes after release 0.7.1 was "
+                  "published.",
+                  "It ended with 1 and said: `Extension 'agentic' is pinned to version 0.7.1 in the bundle manifest, but its catalog has no release for that "
+                  "version (it advertises 0.7.0).` With the four folders removed it ended with 0.",
+                  "In the sixth, the Standard bundle with Spec Kit 1.4.3, the update ran after the hour, with nothing removed, and ended with 0.",
+                  "In the two projects with the Lite bundle, `specify extension update agentic-mcp`, answered with `y`, moved the MCP server from 0.7.0 to "
+                  "0.7.1."):
+        assert words in by_a_name, f"docs/upgrade.md, on an update from a release, does not say: {words}"
+    seen = upgrade.split("## What an update changes, as seen")[1].split(" ## What was never tried")[0]
+    for words in ("**In a project that installed by name, from release 0.7.0 to release 0.7.1.** Seen on 2026-12-16, on Linux, in the six projects of \"From a "
+                  "release, by name\", above.",
+                  "Each had installed release 0.7.0 from GitHub with the lines of the install guide, the two lines for the path guard among them, had run `init` "
+                  "and `team init`, and was committed whole before the update.",
+                  "- Every part of the bundle was the kit's at the tag `v0.7.1` afterwards, file for file, and the installed kit said `agentic-spec-kit 0.7.1`. "
+                  "One file of the team extension is new with that release.",
+                  "- Changed by Spec Kit outside the kit's parts: one line in each of the kit's commands under `.claude/skills/`, the version; "
+                  "`.specify/bundle-records.json`; the registries of extensions, presets, workflows and steps; the four cache folders, which Spec Kit filled "
+                  "again; and, for the Standard and Regulated bundles, `.specify/extensions.yml`, where the same hooks stand in another order.",
+                  "- Not changed: `.claude/settings.json` and `.specify/events.py`, so the guard stayed wired; and every file under `.specify/agentic/`, which is "
+                  "what the project had written.",
+                  "- `check` said the same before and after, line for line, but for the note on GitHub Copilot's custom agents, which release 0.7.1 words anew. "
+                  "`doctor` said the same and added its lines on the path guard: `Claude Code: on`.",
+                  "- Run by hand as the hook runs it, a write to `.specify/agentic/roles.yml` ended with 2 before the update and after it. The same write behind "
+                  "a byte order mark ended with 0 before the update, without a word, and with 2 after it."):
+        assert words in seen, f"docs/upgrade.md, on what an update changes, does not say: {words}"
+    never = upgrade.split("## What was never tried")[1]
+    assert ("- **An update by name against GitHub on Windows or on macOS, and one that GitHub refuses for its limit.** Against GitHub an update has run on Linux "
+            "alone, on 2026-12-16, from release 0.7.0 to release 0.7.1 (\"From a release, by name\", above), on a machine whose requests GitHub answered as "
+            "signed in, so that its limit on requests without a sign-in could refuse no line. Against a stand-in for GitHub's release host the kit's tests update "
+            "a project on Windows and on macOS as well.") in never, "docs/upgrade.md does not say what of an update by name was never tried"
+
+
+    # What the release put out of date: no document says it of today.
+    for rel, said in (("docs/limits.md", limits), ("docs/install.md", guide), ("docs/upgrade.md", upgrade), ("README.md", readme)):
+        for gone in ("It is the one release there is", "since there is one release", "has run twice, on 2026-12-13, and passed both times",
+                     "Not seen: a line that GitHub itself refused", "has met the imitation and the tests' stand-in, and not yet GitHub's own refusal"):
+            assert gone not in said, f"{rel} still says: {gone}"
+
+
 # ── REL-21: a published release tried where it is published ─────────────────────────────
 
 CHECK = ROOT / "scripts" / "check_release.py"
@@ -2613,7 +2731,8 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
                   "It can only read. It first ran on 2026-12-13, for release 0.7.0: four of its six jobs passed, and in the other two GitHub's limit on requests without "
                   "a sign-in refused one install; the script now runs such a line once more (`docs/limits.md`). Its second run, the same day with that change, passed in "
                   "all six jobs. Its page on GitHub has the runs since. |",
-                  "| `docs/release-notes.md` | What each slice contains, and each change since. Release 0.7.0 is published since 2026-12-13. |"):
+                  "| `docs/release-notes.md` | What each slice contains, and each change since. Release 0.7.0 is published since 2026-12-13, and release "
+                  "0.7.1 since 2026-12-16. |"):
         assert words in readme, f"README.md does not say: {words}"
     assert "nothing has been released" not in readme
 
@@ -2679,7 +2798,8 @@ def test_AC_024_the_documents_say_what_to_do_at_githubs_limit_and_what_the_first
                   "refused at the second, it ends the line with `HTTP Error 403: rate limit exceeded` and leaves no part in the project",
                   "So a line stops where the last request that GitHub answers is the first of a pair, and the same line, run again, installs",
                   "tried on Linux on 2026-12-13 with the refusal imitated at the requests of the two jobs, with both Spec Kit releases",
-                  "Not seen: a line that GitHub itself refused, run again in the same project; an update refused that way; and the answer 429",
+                  "Seen on 2026-12-16, in three jobs of the release check's third run: a line that GitHub itself refused, run again in the same project, "
+                  "installed. Not seen: an update refused that way; and the answer 429",
                   "A token in `GH_TOKEN` or `GITHUB_TOKEN`, which Spec Kit sends to GitHub, was not tried.",
                   "It is upstream's to change: Spec Kit could take the file's own address when the API refuses the file, as it does when the API refuses the release.",
                   "On 2026-12-13, when this was written, nobody had told upstream.",
@@ -2714,8 +2834,9 @@ def test_AC_025_the_documents_say_that_the_second_run_passed_in_all_six_jobs_and
     for words in ("its second, the same day, passed in all six** (REL-21, REL-22, REL-24, REL-27).",
                   "The owner started it again that day at 22:01 UTC, on the commit that has that change (run 49169764767): all six jobs passed, on Linux, Windows and macOS, "
                   "each with Spec Kit 1.4.3 and with 1.5.0.",
-                  "No line was refused in that run, so none ran twice: the second try has met the imitation and the tests' stand-in, and not yet GitHub's own refusal. "
-                  "Its page on GitHub has the runs since."):
+                  "No line was refused in that run, so none ran twice: the second try had met the imitation and the tests' stand-in, and not yet GitHub's own refusal. "
+                  "Its third run, on 2026-12-16,",
+                  "since that run the second try has met GitHub's own refusal. Its page on GitHub has the runs since."):
         assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
     assert ("as the point above on `rate limit exceeded` says. Its second run, later that day, passed in all six jobs: the three systems, each with both Spec Kit "
             "releases.") in guide, "docs/install.md does not say that the second run passed"
