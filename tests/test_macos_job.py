@@ -97,13 +97,13 @@ def test_AC_009_the_documents_say_what_ran_on_macos_and_what_did_not():
                   "no person is on record as having installed the kit or run a command of it on a Mac of their own"):
         assert words in section, f"docs/limits.md, on macOS, does not say: {words}"
 
-    limits, guide, readme = flat("docs/limits.md"), flat("docs/install.md"), flat("README.md")
+    limits, guide, places = flat("docs/limits.md"), flat("docs/install.md"), flat("docs/where-things-are.md")   # the README's table, since 2026-12-16
     for words in ("On macOS the same runs in the kit's pipeline since the change of 2026-12-12", "under the system's own bash, version 3.2",
                   "it first ran on such a runner on 2026-12-08", "No person is on record as having followed this document on a Mac of their own",
                   "On 2026-12-12, when this was written, none of it had run on macOS"):
         assert words in guide, f"docs/install.md does not say: {words}"
     for words in ("Since the change of 2026-12-12 it has a macOS job as well", "`macos-26`", "docs/design/macos-first-run.md"):
-        assert words in readme, f"README.md does not say: {words}"
+        assert words in places, f"docs/where-things-are.md does not say: {words}"
 
     # What was true only until the job's next run carries its day.
     assert "None of it has run on macOS." not in guide, "docs/install.md still says, with no date, that nothing of the release ran on macOS"

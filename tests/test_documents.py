@@ -21,7 +21,8 @@ PARSER = build_parser()
 VIEWS = set(reports.views()) | {"all", "list"}
 SKILLS_AND_COMMANDS = sorted(ROOT.glob("extensions/*/commands/*.md")) + sorted(ROOT.glob(".claude/skills/*/SKILL.md"))
 GUIDES = [ROOT / "README.md", ROOT / "docs" / "install.md", ROOT / "docs" / "upgrade.md", ROOT / "docs" / "admin-setup.md", *sorted(ROOT.glob("docs/guide/*.md")),
-          *sorted(ROOT.glob("docs/adapters/*.md")), *sorted(ROOT.glob("extensions/*/README.md"))]
+          *sorted(ROOT.glob("docs/adapters/*.md")), *sorted(ROOT.glob("extensions/*/README.md")),
+          *(ROOT / "docs" / name for name in ("whats-new.md", "where-things-are.md", "status.md"))]   # the README's long sections, since 2026-12-16
 
 CALL = re.compile(r"(?:python3?\s+)?(?:[\w./-]*/)?agentic\.py[ \t]+([^`\n]*)")
 SHORTHAND = re.compile(r"`A[ \t]+([^`\n]+)`")  # a file that writes `A check` says first that `A` means `python .../agentic.py`

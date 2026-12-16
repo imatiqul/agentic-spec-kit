@@ -13,8 +13,8 @@ metadata:
 Installs the kit into a project that already uses GitHub's Spec Kit, configures it, and hands the
 person the things that only people may do.
 
-Say this first: the kit is pre-alpha, and its README says not to rely on it for real work. Suggest
-a scratch project, or a copy of a real one, for the first install.
+Say this first: some of what the kit does has not been seen on a real project yet, and `docs/limits.md`
+says what. Suggest a scratch project, or a copy of a real one, for the first install.
 
 ## What you need to know before you start
 

@@ -251,7 +251,8 @@ def test_AC_005_the_documents_say_that_reviewed_by_is_an_id_in_the_roles_file_an
 
 
 def test_AC_006_the_documents_say_which_clients_have_run_against_the_server():
-    readme, kit_readme, limits = (flat(p.read_text(encoding="utf-8")) for p in (MCP_README, ROOT / "README.md", LIMITS))
+    readme, kit_readme, limits = (flat(p.read_text(encoding="utf-8")) for p in (MCP_README, ROOT / "docs" / "where-things-are.md", LIMITS))
+    # the README's table "Where things are" is a document of its own since 2026-12-16 (RBR-6 of docs/design/readme-by-role.md)
     for gone in ("No MCP client has been run against this server", "On Windows only the kit's own tests have started it",
                  "no person has run it on a Windows machine"):
         assert gone not in readme, gone
