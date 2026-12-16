@@ -1,7 +1,7 @@
 # agentic-spec-kit
 
-> **Status: pre-alpha, public.** All six slices (0.1 to 0.6) are built, and seven features were added on 2026-11-26: 107 checks, each with a passing and a failing fixture. The kit has been used once on real work, and it has never been run against a live GitHub repository, a live tracker or a chat service. Do not rely on it for real work.
-> [Status in detail](#status-in-detail) has the particulars. [`docs/limits.md`](docs/limits.md) lists what the kit does not do.
+> **Status: pre-alpha, public. Newest release: 0.7.1, published on 2026-12-16.** The kit installs by name with Spec Kit's own commands. It has 109 checks, each with a passing and a failing fixture, and its tests run on Linux, Windows and macOS. Since 2026-11-27 it has run on one project's live GitHub repository, the reference project's: its pipeline runs there, and two gates of a spec were approved there in a pull-request review. Not seen yet: a coding agent's runtime running the path guard, a gate approved by a reviewer who did not also write the change, and a tracker other than GitHub, or a chat or mail service, reached by the kit live. Do not rely on it for real work.
+> [What's new](#whats-new) has the recent changes and what they mean for a team. [Status in detail](#status-in-detail) has the particulars. [`docs/limits.md`](docs/limits.md) lists what the kit does not do.
 
 An Agentic Specification-Driven Development toolkit that builds on
 [github/spec-kit](https://github.com/github/spec-kit). Agents draft, build and
@@ -11,6 +11,62 @@ A change is treated as a change to a system: every spec knows which data stores,
 shared components, contracts and other applications it touches, who owns them, and
 who must approve.
 
+## What's new
+
+Newest first, for a team that is deciding whether and how to use the kit. Each point names the document that has the details. [`docs/release-notes.md`](docs/release-notes.md) has every change as it was made, with its date.
+
+### Release 0.7.1, published on 2026-12-16
+
+**For a team that works with GitHub Copilot or Claude Code.** The path guard is a command that the coding agent's runtime runs before each tool call. It blocks a file write outside the work in progress, and it judges file-writing tools only: a file that a shell command writes is caught at hand-off and in CI, after it was made. Release 0.7.1 changes the guard in four ways.
+
+- **Copilot's agents are held to their own paths.** The guard reads the agent's name where GitHub Copilot gives it, under `agentType`, as well as under Claude Code's `agent_type`. And where the guard itself fails, for one on a `kit.yml` that cannot be read, it blocks Copilot's write as it blocks Claude Code's. Release 0.7.0 did neither.
+- **A call behind a byte order mark is judged.** Where the console's input code page is UTF-8, Windows PowerShell 5.1 puts the bytes `EF BB BF` in front of what it pipes to a program; a run on GitHub's Windows runner showed it on 2026-12-15. Behind them release 0.7.0's guard judged an empty call and let the write through. Release 0.7.1's reads the call as UTF-8, with or without the mark.
+- **The guard finds a Python with PyYAML.** Where the Python that the hook starts has none, the guard starts itself once more with the project's own `.venv`, if the project has one.
+- **`agentic.py doctor` says whether the guard is on,** for each coding agent the project is set up for: whether a hook names the guard, which Python the hook starts, and whether that Python has PyYAML. On Windows it asks the Python that a shell finds on the path. It reports, and does not fail for it.
+
+A call that is no JSON still passes the guard unjudged, and nothing says so ([`docs/limits.md`](docs/limits.md)).
+
+**For a team that publishes bundles or lists them.** Each bundle's archive is in the release under upstream's file name as well, `agentic-<profile>-0.7.1.zip`, with the same bytes. Each bundle's README says who the bundle is for, how to install it and how to start.
+
+**To move a project from release 0.7.0:**
+
+- Installed by name: `specify bundle update agentic-<profile>`, then `agentic.py doctor` ([`docs/upgrade.md`](docs/upgrade.md#from-a-release-by-name)). Where the project has the MCP server, `specify extension update agentic-mcp` as well: no bundle brings it, and Spec Kit asks before it updates.
+- Within an hour of a release, or of the project's last look at the catalogs, the update can stop with 1, since Spec Kit keeps each catalog it has read for an hour. Remove the four cache folders that the upgrade guide names, and run it again.
+- Installed with the script: run the script again ([`docs/upgrade.md`](docs/upgrade.md#the-steps)).
+- Either way the update leaves the hook as it was, and what the project wrote.
+
+**On Windows,** where PowerShell starts the hook with `-Command`, the guard's refusal, exit code 2, comes back as 1. By GitHub's reference Copilot refuses the write for a 1 as well. In VS Code that holds for a session in the Copilot harness; the Local harness, which VS Code calls deprecated, only warns, and the write goes ahead. The hook's command is Spec Kit's ([`docs/limits.md`](docs/limits.md)).
+
+**What ran.** When the release was published, the release check installed each bundle by its name from GitHub on Linux, Windows and macOS, each with Spec Kit 1.4.3 and with 1.5.0, held every installed file to the tag's and removed the bundle again. Six projects that had installed release 0.7.0 by name were updated to release 0.7.1 against GitHub, on Linux.
+
+### Between the two releases
+
+These are in the repository, and not in a release:
+
+- **[`docs/remove.md`](docs/remove.md)** says how to take the kit out of a project again, and what stays.
+- **[`docs/install.md`](docs/install.md#install-by-name)** has, after the bundle's line, the two lines that wire the path guard into the coding agent's settings: `specify extension disable agentic-team`, then `specify extension enable agentic-team`. A bundle's install leaves that out, and does not say so. [Section 3](docs/install.md#3-check) of the guide has a line, for bash and for PowerShell, that shows whether the guard is on.
+- **`scripts/check_release.py`** tries a published release where it is published: for each profile a new project, the install guide's catalog lines as they are written, the bundle by its name, every installed file held to the tag's, and the removal. The workflow `release-check.yml` runs it on Linux, Windows and macOS when a release is published, and when a person starts it and names the newest release's tag.
+
+### Release 0.7.0, published on 2026-12-13: the first release
+
+- **The kit installs by its name.** Add the kit's five catalogs to a project once, then run `specify bundle install agentic-lite`, `agentic-standard` or `agentic-regulated` ([`docs/install.md`](docs/install.md#install-by-name)). The kit is in none of upstream's community catalogs. A bundle installs what the install script installs for its profile, file for file, except that on Windows Spec Kit writes the three workflow files with Windows line ends. The install scripts still work.
+- **Adding the kit's catalogs takes Spec Kit's own out of the project's lists.** The install guide says how to add them again.
+- **A project can be held to one release:** in the catalog lines, `download/v<version>` where they say `latest/download`.
+- **Without a sign-in GitHub answers 60 requests an hour for one address,** which an office or a hosted runner may share, and a bundle's install takes up to 24. When a line stops with `rate limit exceeded`, nothing was installed, and the same line, run again, installs.
+- **Every part carries one version,** and `agentic.py --version` prints it.
+- **Each file is checked against the SHA-256 that its catalog gives,** and the release's `SHA256SUMS` lists the same checksums. Nothing is signed.
+
+### Not seen yet, as of 2026-12-16
+
+- A coding agent's runtime, Claude Code's or GitHub Copilot's, loading the rendered agent files or running the path guard. The guard's command has been run by hand and by the kit's tests.
+- A gate approved on GitHub by a reviewer who did not also write the change. On the reference repository one person holds every role.
+- Requirements read live from Jira, Azure DevOps or ClickUp, or a notification sent to Slack, Teams or by email. On GitHub, `connect fetch` has read a live issue and a Project.
+- The pipeline files for Azure Pipelines and GitLab CI, in those systems.
+- A person installing the kit on a Windows machine of their own, as far as the record shows.
+- An update by name against GitHub on Windows or on macOS.
+
+[`docs/limits.md`](docs/limits.md) has the full list, and each limit with its date.
+
 ## Start here
 
 Find the row that says what you want. The last column is for people who work with a coding agent: say the sentence to it, or type the name with a slash in front.
@@ -18,9 +74,11 @@ Find the row that says what you want. The last column is for people who work wit
 | You want to | Read | Or ask Claude Code or GitHub Copilot |
 |---|---|---|
 | Watch it first, in five minutes | [A video guide](https://youtu.be/l3Xegefi2TQ) to what the kit is, why it exists and how to use it | |
+| See what changed lately, and what it means for your team | [What's new](#whats-new) | |
 | See it work, in ten minutes | [Try it](#try-it), then [Your first day](#your-first-day) | In a clone of this repository: "Give me the agentic-spec-kit tour." (skill `agentic-spec-kit-try`) |
 | Put it on a project | [`docs/install.md`](docs/install.md) | In a clone of this repository: "Install agentic-spec-kit into my project." (skill `agentic-spec-kit-install`) |
 | Move a project to a newer kit | [`docs/upgrade.md`](docs/upgrade.md) | |
+| Make sure the path guard is on in a project | [`docs/install.md`](docs/install.md#3-check), section 3, and `agentic.py doctor` | `/speckit.agentic.doctor` |
 | Take the kit out of a project again | [`docs/remove.md`](docs/remove.md) | |
 | Know what to do next, in a project that has it | [How one change moves](#how-one-change-moves) | `/speckit.agentic.guide` |
 | See one change whole: where it came from, its gates, its tasks and its pull requests | [One change, seen whole](#one-change-seen-whole) | `/speckit.agentic.guide` |
@@ -99,7 +157,7 @@ The rest of this page explains the kit with four diagrams. Read them in order.
 
 Three more subjects are drawn in [`docs/guide/workflow.md`](docs/guide/workflow.md): the life of one task, the lanes, and how a line of code is traced back to the reason it exists.
 
-Keep two things in mind. The kit is pre-alpha, as the status block says. And some of what the diagrams show has only been run with stand-ins: no pull request on a live GitHub repository has been read, and no coding-agent runtime has loaded the agent files. Each section says where that applies. [`docs/limits.md`](docs/limits.md) has the full list.
+Keep two things in mind. The kit is pre-alpha, as the status block says. And some of what the diagrams show has only been run with stand-ins, or once: pull requests on a live GitHub repository have been read only since 2026-11-27, on the reference repository, where one person holds every role, and no coding-agent runtime has loaded the agent files. Each section says where that applies. [`docs/limits.md`](docs/limits.md) has the full list.
 
 ### Words used here
 
@@ -204,7 +262,7 @@ sequenceDiagram
     participant CI as Checks<br/>(pipeline)
     actor R as Reviewer
 
-    Note over A,CI: Not yet run on a live GitHub repository.<br/>Tested on recorded responses and a stand-in file only.
+    Note over A,CI: Run on a live GitHub repository since 2026-11-27,<br/>with one person in every role there.
     A->>PR: push work that is ready<br/>for a gate, with its brief
     PR->>CI: run the checks
     CI-->>PR: ok, FAIL or NOT RUN<br/>for each check
@@ -231,7 +289,7 @@ What is enforced, and what is not:
 - A failing check stops a merge only when an administrator has protected the default branch and made `agentic-checks` a required status check. `agentic.py doctor` reports what is missing, and [`docs/admin-setup.md`](docs/admin-setup.md) lists the settings. Without them the approver rules are convention.
 - The kit does not stop anyone pushing to the default branch. It fails the checks afterwards.
 - A person may not approve a change they wrote. A project with too few people can allow it in `kit.yml`. The decision record must then say so.
-- This path has not been run against a live GitHub repository. It is tested with recorded GitHub responses and with the file adapter, a file that stands in for GitHub in tests and proves nothing about who approved.
+- This path first ran on a live GitHub repository on 2026-11-27, on the reference repository: its owner, who holds every role there, approved two gates of a spec with the single-approver exception, and the pipeline passed the records ([`docs/design/first-gate-on-github.md`](docs/design/first-gate-on-github.md)). A gate approved by a reviewer who did not also write the change has not been seen. The kit's tests use recorded GitHub responses and the file adapter, a file that stands in for GitHub in tests and proves nothing about who approved.
 - Reviews in Azure Repos and in GitLab merge requests are not read.
 
 ## Who does what
@@ -503,7 +561,7 @@ Every diagram on this page and in the guide was checked against the code and the
 
 All six slices (0.1 to 0.6) are built: 105 checks, each with a passing and a failing fixture. Phase 12, on 2026-11-26, added seven features and two checks, which makes 107. On 2026-11-28 four more features came, at the owner's word, with two more checks, which makes 109.
 
-It has been used once on real work: one change to the reference system was written and reviewed by agents under it. The owner merged it into that repository's `main` on 2026-11-22 with no gate review, then built it and ran its unit tests: 520 of 520 passed. Nothing has been run against a live GitHub repository or a live tracker or chat service yet. The reference example has an approved constitution (Phase 4, now version 2) and twenty-five specs (Phase 5): sixteen approved at gates G1 and G2, in conversation and not yet by a pull-request review, and nine drafts that wait at those gates. Six of the specs have a draft plan (Phase 6). One change, for finding C4, is written and has been reviewed twice by agents that did not write it (Phase 7); no gate is passed for it. Its unit tests were run by the owner after the merge: 520 of 520 passed, among them the 80 tests of the change, and an agent that had not written the change verified it again on those results. Do not rely on any of this for real work. `docs/limits.md` lists what the kit does not do.
+It has been used once on real work: one change to the reference system was written and reviewed by agents under it. The owner merged it into that repository's `main` on 2026-11-22 with no gate review, then built it and ran its unit tests: 520 of 520 passed. Until 2026-11-27 nothing had been run against a live GitHub repository. Since then the kit's pipeline runs on the reference repository, and two gates of a spec were approved there that day ([`docs/design/first-gate-on-github.md`](docs/design/first-gate-on-github.md)). No tracker but GitHub, and no chat or mail service, has been reached live. The reference example has an approved constitution (Phase 4, now version 2) and twenty-five specs (Phase 5): sixteen approved at gates G1 and G2, in conversation and not yet by a pull-request review, and nine drafts that wait at those gates. Six of the specs have a draft plan (Phase 6). One change, for finding C4, is written and has been reviewed twice by agents that did not write it (Phase 7); no gate is passed for it. Its unit tests were run by the owner after the merge: 520 of 520 passed, among them the 80 tests of the change, and an agent that had not written the change verified it again on those results. Do not rely on any of this for real work. `docs/limits.md` lists what the kit does not do.
 
 The owner decided on 2026-11-22 to keep this repository public. Charter decision D2 says so, as updated on his approval.
 
