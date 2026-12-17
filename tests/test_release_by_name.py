@@ -1007,7 +1007,9 @@ def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_again
     def flat(rel: str) -> str:
         return " ".join(read(rel).split())
 
-    limits, guide, upgrade, readme, notes = (flat(rel) for rel in ("docs/limits.md", "docs/install.md", "docs/upgrade.md", "README.md", "docs/release-notes.md"))
+    limits, guide, upgrade, places, notes = (flat(rel) for rel in ("docs/limits.md", "docs/install.md", "docs/upgrade.md", "docs/where-things-are.md",
+                                                                     "docs/release-notes.md"))
+    readme = flat("README.md")   # the table "Where things are" is a document of its own since 2026-12-16 (RBR-6)
     by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
     for words in ("- **Release 0.7.0 is published since 2026-12-13.**", "the draft that the release job made was published that day at 04:20 UTC, at the owner's word",
                   "It holds 25 files", "each has the SHA-256 that `SHA256SUMS` lists",
@@ -1036,7 +1038,7 @@ def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_again
     assert "Release 0.7.0 is published since 2026-12-13, and release 0.7.1 since 2026-12-16." in upgrade, "docs/upgrade.md does not say that a release is published"
     assert ("Until 2026-12-13 no release was published, so the first way is the one that had been used; release 0.7.0 is published since that day") in upgrade, \
         "docs/upgrade.md, at its head, does not say that a release is published"
-    assert "release 0.7.0 is published since 2026-12-13. |" in readme and "The workflow first ran on 2026-12-13, twice, for release 0.7.0, and passed both times. |" in readme
+    assert "release 0.7.0 is published since 2026-12-13. |" in places and "The workflow first ran on 2026-12-13, twice, for release 0.7.0, and passed both times. |" in places
     assert '(`docs/install.md`, "Install by name"); release 0.7.0 is published since 2026-12-13.' in notes
 
     head = " ".join(line.lstrip("# ") for line in RELEASE.read_text(encoding="utf-8").split("\nname: release\n")[0].splitlines())
@@ -1045,7 +1047,8 @@ def test_AC_014_the_documents_say_that_a_release_is_published_and_what_ran_again
         assert words in head, f"the head of release.yml does not say: {words}"
 
     # What was true until the release: no document says it of today.
-    for rel, text in (("docs/limits.md", limits), ("docs/install.md", guide), ("docs/upgrade.md", upgrade), ("README.md", readme), ("the head of release.yml", head)):
+    for rel, text in (("docs/limits.md", limits), ("docs/install.md", guide), ("docs/upgrade.md", upgrade), ("README.md", readme), (WHERE_THINGS_ARE, places),
+                      ("the head of release.yml", head)):
         for gone in ("no release is published", "No release is published", "No release exists", "none is published", "The release job has not run",
                      "No part of it has run on GitHub", "the workflow has not run", "this workflow has not run", "the last step fails",
                      "ran against a stand-in, not against GitHub", "None of it has run against GitHub"):
@@ -1084,7 +1087,7 @@ def test_AC_008_the_documents_say_how_to_install_and_update_by_name_and_what_has
         assert "install.sh" not in description and "script" not in description.lower(), f"{folder}: {description}"
         assert folder in description.lower() and "extensions" in description and "workflows" in description, f"{folder}: {description}"
 
-    assert "docs/design/release-by-name.md" in read("README.md")
+    assert "docs/design/release-by-name.md" in read(WHERE_THINGS_ARE)
 
 
 def test_AC_009_the_guide_leads_with_the_install_script_and_installing_by_name_follows():
@@ -1096,6 +1099,7 @@ def test_AC_009_the_guide_leads_with_the_install_script_and_installing_by_name_f
 
 # ── REL-19, REL-20: the kit taken out of a project again ────────────────────────────
 
+WHERE_THINGS_ARE = "docs/where-things-are.md"   # the README's table "Where things are", since 2026-12-16 (RBR-6)
 REMOVE = "docs/remove.md"
 GUARD = "speckit.agentic-team.guard"   # the command that the agent team asks the coding agent's runtime to run before each tool call
 OFF, ON = ["specify", "extension", "disable", "agentic-team"], ["specify", "extension", "enable", "agentic-team"]
@@ -2230,7 +2234,8 @@ def test_AC_057_the_documents_say_that_release_0_7_1_is_published_and_what_ran_a
     def flat(text: str) -> str:
         return " ".join(text.split())
 
-    limits, guide, upgrade, readme, notes = (flat(read(rel)) for rel in ("docs/limits.md", "docs/install.md", "docs/upgrade.md", "README.md", "docs/release-notes.md"))
+    limits, guide, upgrade, places, notes = (flat(read(rel)) for rel in ("docs/limits.md", "docs/install.md", "docs/upgrade.md", WHERE_THINGS_ARE, "docs/release-notes.md"))
+    readme = flat(read("README.md"))   # the table "Where things are" is a document of its own since 2026-12-16 (RBR-6)
     by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
 
     # REL-60: the release itself.
@@ -2276,7 +2281,9 @@ def test_AC_057_the_documents_say_that_release_0_7_1_is_published_and_what_ran_a
         "docs/install.md does not say what ran against GitHub when release 0.7.1 was published"
     assert "release 0.7.0 is published since that day (`docs/limits.md`). Release 0.7.1 is published since 2026-12-16." in upgrade
     assert ("A bundle installs by its name from a published release of the kit; the newest, 0.7.1, is published since 2026-12-16, and release 0.7.0 is published "
-            "since 2026-12-13. |") in readme, "README.md does not name the newest release"
+            "since 2026-12-13. |") in places, "docs/where-things-are.md does not name the newest release"
+    assert "Newest release 0.7.1, published on 2026-12-16." in readme or "newest release 0.7.1, published on 2026-12-16." in readme, \
+        "README.md does not name the newest release"
     assert ('(`docs/install.md`, "Install by name"); release 0.7.0 is published since 2026-12-13. Release 0.7.1 is published since 2026-12-16.') in notes
 
     # REL-61: what the second run of pull request 27 showed.
@@ -2332,7 +2339,7 @@ def test_AC_057_the_documents_say_that_release_0_7_1_is_published_and_what_ran_a
 
 
     # What the release put out of date: no document says it of today.
-    for rel, said in (("docs/limits.md", limits), ("docs/install.md", guide), ("docs/upgrade.md", upgrade), ("README.md", readme)):
+    for rel, said in (("docs/limits.md", limits), ("docs/install.md", guide), ("docs/upgrade.md", upgrade), ("README.md", readme), (WHERE_THINGS_ARE, places)):
         for gone in ("It is the one release there is", "since there is one release", "has run twice, on 2026-12-13, and passed both times",
                      "Not seen: a line that GitHub itself refused", "has met the imitation and the tests' stand-in, and not yet GitHub's own refusal"):
             assert gone not in said, f"{rel} still says: {gone}"
@@ -2720,11 +2727,11 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
                   "Nothing in them is installed, and they can be deleted. Nothing else of Spec Kit's names the kit once the lines of section 1 have run."):
         assert words in remove, f"{REMOVE} does not say: {words}"
 
-    guide, upgrade, readme = (flat(read(rel)) for rel in ("docs/install.md", "docs/upgrade.md", "README.md"))
+    guide, upgrade, readme, places = (flat(read(rel)) for rel in ("docs/install.md", "docs/upgrade.md", "README.md", WHERE_THINGS_ARE))
     assert "**Out again.** `docs/remove.md` has the lines that take the kit out of a project, after either way of installing, and says what stays." in guide
     assert "To take the kit out of a project instead, see `docs/remove.md`." in upgrade
-    for words in ("| Take the kit out of a project again | [`docs/remove.md`](docs/remove.md) | |",
-                  "| `docs/remove.md` | How to take the kit out of a project again, what stays, and what was tried. |",
+    assert "| To take the kit out again | [`docs/remove.md`](docs/remove.md) |" in readme, "the README's map does not name the removal"
+    for words in ("| `docs/remove.md` | How to take the kit out of a project again, what stays, and what was tried. |",
                   "and `check_release.py`, which tries a published release where it is published: each bundle installed by its name, held to the kit's files and removed again. |",
                   "| `.github/workflows/release-check.yml` | Runs `scripts/check_release.py` on Linux, Windows and macOS, each with the oldest Spec Kit the kit supports "
                   "and the newest it was tested with, when a release is published and when a person starts it for a tag",
@@ -2733,8 +2740,8 @@ def test_AC_020_the_documents_name_the_removal_the_script_and_the_workflow_and_s
                   "all six jobs. Its page on GitHub has the runs since. |",
                   "| `docs/release-notes.md` | What each slice contains, and each change since. Release 0.7.0 is published since 2026-12-13, and release "
                   "0.7.1 since 2026-12-16. |"):
-        assert words in readme, f"README.md does not say: {words}"
-    assert "nothing has been released" not in readme
+        assert words in places, f"docs/where-things-are.md does not say: {words}"
+    assert "nothing has been released" not in readme and "nothing has been released" not in places
 
     def head(path: Path, ends: str) -> str:
         return flat(" ".join(line.lstrip("# ") for line in path.read_text(encoding="utf-8").split(ends)[0].splitlines()))
@@ -2808,15 +2815,16 @@ def test_AC_024_the_documents_say_what_to_do_at_githubs_limit_and_what_the_first
     assert ("Since 2026-12-13 the tests also run `install.ps1` with the Regulated profile and the HIPAA pack, where they take the kit out of a project again, and that "
             "passed on GitHub's Windows runner the same day, in the run of pull request 21. It has not been run with the Standard profile.") in limits
 
-    readme, whole_guide = flat(read("README.md")), flat(read("docs/install.md"))
+    readme, places, whole_guide = flat(read("README.md")), flat(read(WHERE_THINGS_ARE)), flat(read("docs/install.md"))
     assert ("the PowerShell one first ran there on 2026-11-26, with the Lite profile, and since 2026-12-13 a test runs it with the Regulated profile and the HIPAA pack "
-            "as well.") in readme, "README.md does not say what the PowerShell install script has run with"
+            "as well.") in places, "docs/where-things-are.md does not say what the PowerShell install script has run with"
     assert ("The PowerShell script first ran on 2026-11-26, on a Windows runner in the kit's own pipeline, with the Lite profile. Since 2026-12-13 a test also runs it "
             "there with `regulated` and `-Pack hipaa`, and that passed the same day; with `standard` it has never been run.") in whole_guide
 
     # What the first run and the run of pull request 21 put out of date: no document says it of today.
     head = flat(" ".join(line.lstrip("# ") for line in RELEASE_CHECK.read_text(encoding="utf-8").split("\nname: release check\n")[0].splitlines()))
-    for rel, text in (("docs/limits.md", limits), ("docs/install.md", whole_guide), ("README.md", readme), (REMOVE, flat(read(REMOVE))), ("the head of release-check.yml", head)):
+    for rel, text in (("docs/limits.md", limits), ("docs/install.md", whole_guide), ("README.md", readme), (WHERE_THINGS_ARE, places), (REMOVE, flat(read(REMOVE))),
+                      ("the head of release-check.yml", head)):
         for gone in ("workflow had not run", "it had not run; its page", "had not run on 2026-12-13", "they had run on Linux alone",
                      "Not tried against GitHub that day: any of it on Windows or macOS", "fetched the files was not looked at",
                      "only with the Lite profile", "has never been run with another profile"):
@@ -2829,7 +2837,7 @@ def test_AC_025_the_documents_say_that_the_second_run_passed_in_all_six_jobs_and
     def flat(text: str) -> str:
         return " ".join(text.split())
 
-    limits, guide, readme = (flat(read(rel)) for rel in ("docs/limits.md", "docs/install.md", "README.md"))
+    limits, guide, readme, places = (flat(read(rel)) for rel in ("docs/limits.md", "docs/install.md", "README.md", WHERE_THINGS_ARE))
     by_name = limits.split("## A release that installs by name")[1].split(" ## ")[0]
     for words in ("its second, the same day, passed in all six** (REL-21, REL-22, REL-24, REL-27).",
                   "The owner started it again that day at 22:01 UTC, on the commit that has that change (run 49169764767): all six jobs passed, on Linux, Windows and macOS, "
@@ -2840,12 +2848,12 @@ def test_AC_025_the_documents_say_that_the_second_run_passed_in_all_six_jobs_and
         assert words in by_name, f"docs/limits.md, on the release that installs by name, does not say: {words}"
     assert ("as the point above on `rate limit exceeded` says. Its second run, later that day, passed in all six jobs: the three systems, each with both Spec Kit "
             "releases.") in guide, "docs/install.md does not say that the second run passed"
-    assert "Its second run, the same day with that change, passed in all six jobs. Its page on GitHub has the runs since. |" in readme
+    assert "Its second run, the same day with that change, passed in all six jobs. Its page on GitHub has the runs since. |" in places
     head = flat(" ".join(line.lstrip("# ") for line in RELEASE_CHECK.read_text(encoding="utf-8").split("\nname: release check\n")[0].splitlines()))
     assert "Its second run, the same day with that change, passed in all six jobs. Its page on GitHub has the runs since." in head
 
     # What the second run put out of date: no document says it of today.
-    for rel, text in (("docs/limits.md", limits), ("docs/install.md", guide), ("README.md", readme), ("the head of release-check.yml", head)):
+    for rel, text in (("docs/limits.md", limits), ("docs/install.md", guide), ("README.md", readme), (WHERE_THINGS_ARE, places), ("the head of release-check.yml", head)):
         for gone in ("had still to pass", "had the script's second try yet"):
             assert gone not in text, f"{rel} still says: {gone}"
 
