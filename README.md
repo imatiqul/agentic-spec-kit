@@ -42,7 +42,7 @@ The demo works in a throwaway project, where a file plays GitHub. Next, run four
 
 ## Put it on your project
 
-You need Spec Kit 1.4.3 or later, Python 3.10 or later with PyYAML, and git. Set the project up with `specify init` first. Then, from its root:
+You need Spec Kit 1.4.3 or later, Python 3.10 or later with PyYAML, and git. First set the project up for your coding agent: `specify init --integration claude` for Claude Code, or `--integration copilot` for GitHub Copilot. Then, from its root:
 
 ```bash
 specify extension catalog add https://github.com/imatiqul/agentic-spec-kit/releases/latest/download/extensions.json --name agentic-spec-kit --install-allowed
@@ -69,12 +69,13 @@ python .specify/extensions/agentic/scripts/agentic.py doctor
 | A product owner | [Decide what to build and ship](#product-owners) |
 | A team that adopts the kit | [Start with one small change](#teams-that-adopt-the-kit) |
 
-Below, `agentic.py` stands for `python .specify/extensions/agentic/scripts/agentic.py`, run in your project. Not sure what comes next? Ask your coding agent for `/speckit.agentic.guide`, or run `agentic.py report gates`.
+Each path names the skills for its steps in Claude Code or GitHub Copilot. Both tools get the same skills, by the same names: type `/` and the skill's name, or ask in plain words. Below, `agentic.py` stands for `python .specify/extensions/agentic/scripts/agentic.py`, run in your project. Not sure what comes next? Type `/speckit-agentic-guide`, or run `agentic.py report gates`.
 
 ### Developers and software engineers
 
 You build: backend, frontend or AI.
 
+**In Claude Code or GitHub Copilot:** `/speckit-agentic-guide` says what comes next, `/speckit-implement` builds the tasks, and `/speckit-agentic-check` runs the checks before you ask for a review.
 1. See which tasks can start: `agentic.py work list --spec <spec> --ready`.
 2. Work on one task at a time, and change only the files it names. The kit stops a hand-off that changed other files.
 3. Name each test after the criterion it proves, as in `test_AC_001_reply_contains_name`. That is how the kit links a test to the spec.
@@ -87,6 +88,7 @@ At Standard and Regulated you also approve: at G3 when a change touches a compon
 
 You approve G4 with the engineering manager, then G5 and G6.
 
+**In Claude Code or GitHub Copilot:** `/speckit-agentic-trace` shows which criteria are proven, `/speckit-agentic-verify` runs an independent check in a new session, and `/speckit-agentic-gate` shows the line you approve with. At Standard and Regulated, `/speckit-agentic-quality-quality` drafts and checks the quality files a spec needs.
 1. See whether every acceptance criterion has a passing test: `agentic.py report trace --spec <spec>`.
 2. Read what the independent verifier found, under `specs/<spec>/verification/`.
 3. Read the one-page brief for your gate, such as `specs/<spec>/briefs/G5.md`.
@@ -98,6 +100,7 @@ Read next: [what each role looks at](docs/guide/roles.md#what-each-role-is-looki
 
 You approve G4: is the work cut into tasks with owners, paths and an order that can run?
 
+**In Claude Code or GitHub Copilot:** `/speckit-agentic-guide` shows where each change stands and who must act next. `/speckit-agentic-doctor` shows what is not enforced yet.
 1. See every change and the gate it waits at: `agentic.py report gates`.
 2. See one change whole, with its tasks, branches and pull requests: `agentic.py changeset --spec <spec>`.
 3. Make approvals count. Your repository's administrator protects the default branch and makes `agentic-checks` a required check ([admin setup](docs/admin-setup.md)). Until then the rules are only convention.
@@ -109,8 +112,9 @@ Read next: [what happens on a pull request](docs/guide/how-it-works.md#what-happ
 
 You approve G2 with the product owner, then G3: does the plan fit the system?
 
+**In Claude Code or GitHub Copilot:** `/speckit-plan` has the agent write the plan, and `/speckit-agentic-gate` shows the line you approve with. At Standard and Regulated, `/speckit-agentic-system-map` drafts and checks the map, `/speckit-agentic-system-impact` shows what a change reaches and who must approve, and `/speckit-agentic-system-change` drafts a data-change plan.
 1. At Standard and Regulated, draft the system map from the code with `agentic.py map discover --write`. Give every component an owner, a tier and a classification, and save it as `system-map/map.yml`.
-2. See what a change touches, how far it reaches, and who else must approve: `agentic.py impact --spec <spec>`.
+2. At Standard and Regulated, see what a change touches, how far it reaches, and who else must approve: `agentic.py impact --spec <spec>`.
 3. At G3, read `plan.md` and `impact.md`, and any data-change plan or threat model that the change needs.
 
 Read next: [how one change moves](docs/guide/how-it-works.md#how-one-change-moves).
@@ -119,9 +123,10 @@ Read next: [how one change moves](docs/guide/how-it-works.md#how-one-change-move
 
 You approve G1, G2 and G7: is this the right thing to build, and is it ready to ship?
 
+**In Claude Code or GitHub Copilot:** `/speckit-specify` has the agent write a spec from your request, and `/speckit-agentic-gate` shows the line you approve with. At Standard and Regulated, `/speckit-agentic-product-shape` finds likely duplicates before G1, and `/speckit-agentic-product-release` updates the living specs after a release.
 1. See where each change stands: `agentic.py report gates`.
 2. At G1, read the spec and its one-page brief, `specs/<spec>/briefs/G1.md`.
-3. Decide each duplicate the kit finds. `agentic.py product duplicates --spec <spec>` lists them, and you record your answer in the spec's `origin.yml`.
+3. At Standard and Regulated, decide each duplicate the kit finds. `agentic.py product duplicates --spec <spec>` lists them, and you record your answer in the spec's `origin.yml`.
 4. Approve in the pull-request review, with the line that `agentic.py gate --spec <spec> --gate G1` prints. No agent can do this for you.
 
 Read next: [what each role looks at](docs/guide/roles.md#what-each-role-is-looking-at).
@@ -130,11 +135,12 @@ Read next: [what each role looks at](docs/guide/roles.md#what-each-role-is-looki
 
 For the person who sets it up, often a tech lead.
 
+**In Claude Code or GitHub Copilot:** in a clone of this repository, `/agentic-spec-kit-try` gives the tour, and `/agentic-spec-kit-install` installs the kit into your project. There, `/speckit-agentic-doctor` says what is not enforced yet, and `/speckit-agentic-adopt` drafts a baseline of the warnings an existing codebase already silences.
 1. [Try it](#try-it-in-five-minutes) on the sample, and watch the demo.
 2. Pick a profile. **Lite**: three gates, and one approval by any listed role passes each. **Standard**: seven gates, and every listed role approves. **Regulated**: Standard, with a domain pack.
 3. [Install it](#put-it-on-your-project), then list your people and their roles in `roles.yml`.
 4. Ask your administrator to protect the default branch and require the check `agentic-checks`.
-5. Take one small change to its first gate. `/speckit.agentic.guide` tells you each next step.
+5. Take one small change to its first gate. `/speckit-agentic-guide` tells you each next step.
 6. Read [the limits](docs/limits.md) before you rely on it.
 
 Read next: [how it works](docs/guide/how-it-works.md), and [admin setup](docs/admin-setup.md) for your administrator.
@@ -144,10 +150,10 @@ The other roles: DevOps and SRE approve G7 with the product owner. Security and 
 ## With Claude Code or GitHub Copilot
 
 - **In a clone of this repository**, ask "Give me the agentic-spec-kit tour." or "Install agentic-spec-kit into my project." In any repository, ask "Review this change independently." These are three skills in [`.claude/skills/`](.claude/skills/), which both tools read.
-- **In a project that has the kit**, start with `/speckit.agentic.guide`. The others include `/speckit.agentic.check`, `/speckit.agentic.gate`, `/speckit.agentic.trace` and `/speckit.agentic.doctor`.
+- **In a project that has the kit**, the install puts the skills in `.claude/skills/` for Claude Code and in `.github/skills/` for GitHub Copilot, under the same names. Documents write a command with dots, as `/speckit.agentic.guide`: that is the skill `/speckit-agentic-guide`.
 - **For the agent team**, `agentic.py team init --runtimes claude,copilot` writes the kit's agents for each tool.
 
-Both tools have run the tour, on 2026-11-23. GitHub Copilot has called the MCP server, on 2026-12-01. No coding agent's runtime has loaded the agent files or run the path guard. The details: [Use it with Claude Code or GitHub Copilot](docs/guide/coding-agents.md).
+Both tools have run the tour, on 2026-11-23. GitHub Copilot has called the MCP server, on 2026-12-01. Neither tool has yet run the kit's commands in a project, loaded the agent files or run the path guard. The details: [Use it with Claude Code or GitHub Copilot](docs/guide/coding-agents.md).
 
 ## What's new
 

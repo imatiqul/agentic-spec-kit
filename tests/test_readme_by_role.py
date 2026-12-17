@@ -1,13 +1,21 @@
-"""A short README, with a path for each role (RBR-1 to RBR-8, docs/design/readme-by-role.md).
+"""A short README, with a path for each role (RBR-1 to RBR-11, docs/design/readme-by-role.md).
 
 Each test is named after the acceptance criterion it proves. They read the README, the six documents its long sections
-moved to, and the documents that name them; nothing is run. A link to a heading is held to the anchor that GitHub's rule
-gives the heading, as `tests/test_readme_for_teams.py` writes that rule down.
+moved to, and the documents that name them. A link to a heading is held to the anchor that GitHub's rule gives the
+heading, as `tests/test_readme_for_teams.py` writes that rule down. Two things are run: the kit's own `--help`, in a copy
+of its extensions that has only the Lite profile's (RBR-9), and, where Spec Kit's `specify` is installed, the install of
+the Lite profile into one project set up for Claude Code and one set up for GitHub Copilot (RBR-11).
 Run: python -m pytest tests/test_readme_by_role.py -q
 """
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_readme_for_teams import anchors, flat, headings, links, section  # noqa: E402
@@ -191,7 +199,7 @@ def test_AC_004_each_path_has_numbered_steps_a_command_and_what_to_read_next():
         path = section(readme, title)
         steps = re.findall(r"^(\d+)\. ", path, flags=re.M)
         assert steps == [str(n) for n in range(1, len(steps) + 1)] and len(steps) >= 3, (title, steps)
-        assert "`agentic.py " in path or "`/speckit." in path, f"{title}: no command"
+        assert "`agentic.py " in path or "`/speckit-" in path, f"{title}: no command"
         read_next = re.findall(r"Read next: ([^\n]*)", path)
         assert len(read_next) == 1 and links(read_next[0]), f"{title}: nothing to read next"
         assert all(target.startswith("docs/") for target in links(read_next[0])), (title, read_next)
@@ -232,7 +240,7 @@ def test_AC_005_the_readme_has_its_sections_in_order_and_keeps_the_rules_and_the
         assert words in rules, words
     assert flat(section(readme, "Licence")) == "MIT. See `LICENSE` and `NOTICE.md`."
     agents = flat(section(readme, "With Claude Code or GitHub Copilot"))
-    assert "No coding agent's runtime has loaded the agent files or run the path guard." in agents
+    assert "Neither tool has yet run the kit's commands in a project, loaded the agent files or run the path guard." in agents
     rely = flat(section(readme, "Before you rely on it"))
     for words in ("**Approvals count only where the repository enforces them.**", "**It records and checks. It does not certify.**",
                   "Nor has it reached Jira, Azure DevOps, ClickUp, Slack, Teams or email live."):
@@ -313,3 +321,166 @@ def test_AC_008_a_link_to_a_folder_reaches_and_one_that_is_not_there_does_not(tm
     assert unreached("[x](a.md#words-used-here) [y](../) [z](../../docs/guide/)", page, root) == []
     assert unreached("[x](a.md#no-such) [y](../nowhere/) [z](../#a-folder-has-no-headings) [w](../../../)", page, root) == [
         "a.md#no-such", "../nowhere/", "../#a-folder-has-no-headings", "../../../"]
+
+
+# ── RBR-9: each path names its skills, in Claude Code or GitHub Copilot ──
+
+AGENT_LINE = "**In Claude Code or GitHub Copilot:**"
+SKILL = re.compile(r"`/([a-z][a-z0-9-]*)`")   # a skill as a person types it in either tool: a slash and its name, with hyphens
+SPEC_KITS_OWN = {   # Spec Kit's own commands, as 1.4.3 and 1.5.0 install them as skills for both tools, seen on 2026-12-17
+    "speckit-analyze", "speckit-checklist", "speckit-clarify", "speckit-constitution", "speckit-converge", "speckit-implement",
+    "speckit-plan", "speckit-specify", "speckit-tasks"}
+BOTH = "Standard and Regulated"
+LITE = [part["id"] for part in yaml.safe_load(read("bundles/lite/bundle.yml"))["provides"]["extensions"]]
+
+
+def kit_skills() -> dict[str, str]:
+    """Each command of the kit's extensions under the name Spec Kit gives its skill, dots made hyphens, with its extension."""
+    found = {}
+    for manifest in sorted(ROOT.glob("extensions/*/extension.yml")):
+        provides = yaml.safe_load(manifest.read_text(encoding="utf-8")).get("provides") or {}
+        for command in provides.get("commands") or []:
+            found[command["name"].replace(".", "-")] = manifest.parent.name
+    return found
+
+
+def repository_skills() -> set[str]:
+    """The skills in this repository's `.claude/skills/`, which a person uses in a clone of it."""
+    return {p.parent.name for p in ROOT.glob(".claude/skills/*/SKILL.md")}
+
+
+def units(md: str) -> list[str]:
+    """Where the rule of profiles applies: each numbered step whole, and each sentence of the other prose."""
+    found, fence = [], None
+    for line in md.splitlines():
+        stripped = line.strip()
+        if fence is None:
+            opening = re.match(r"(`{3,}|~{3,})", stripped)
+            if opening:
+                fence = opening.group(1)
+            elif re.match(r"\d+\. ", stripped):
+                found.append(stripped)
+            elif stripped and not stripped.startswith(("|", "#")):
+                found += prose_sentences(stripped)
+        elif stripped.startswith(fence[0] * len(fence)) and not stripped.strip(fence[0]):
+            fence = None
+    return found
+
+
+def lite_commands(where: Path) -> set[str]:
+    """The commands `agentic.py` has where the Lite profile's extensions are installed and no others, as its usage lists them."""
+    extensions = where / "extensions"
+    for part in LITE:
+        shutil.copytree(ROOT / "extensions" / part, extensions / part, ignore=shutil.ignore_patterns("__pycache__"))
+    done = subprocess.run([sys.executable, str(extensions / "agentic" / "scripts" / "agentic.py"), "--help"], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    assert done.returncode == 0, done.stdout + done.stderr
+    return set(re.search(r"\{([a-z,-]+)\}", done.stdout).group(1).split(","))
+
+
+def test_AC_009_each_path_has_one_line_for_both_coding_agents_first_under_its_first_line():
+    readme = read("README.md")
+    for title in PATHS:
+        lines = [line for line in section(readme, title).splitlines() if line.strip() and not line.startswith("#")]
+        ours = [line for line in lines if line.startswith(AGENT_LINE)]
+        assert len(ours) == 1 and lines[1] == ours[0], f"{title}: one line for the coding agents, the first under the first line"
+        assert len(set(SKILL.findall(ours[0]))) >= 2, f"{title}: the line names fewer than two skills"
+    above = flat(section(readme, "Find your path").split("\n### ")[0])
+    for words in ("Each path names the skills for its steps in Claude Code or GitHub Copilot.",
+                  "Both tools get the same skills, by the same names: type `/` and the skill's name, or ask in plain words.",
+                  "Not sure what comes next? Type `/speckit-agentic-guide`, or run `agentic.py report gates`."):
+        assert words in above, words
+
+
+def test_AC_009_each_skill_the_readme_names_is_one_the_install_or_this_repository_gives():
+    named = set(SKILL.findall(read("README.md")))
+    known = set(kit_skills()) | SPEC_KITS_OWN | repository_skills()
+    assert len(named) >= 15, sorted(named)
+    assert named <= known, sorted(named - known)
+    assert repository_skills() == {"agentic-spec-kit-try", "agentic-spec-kit-install", "agentic-spec-kit-review"}
+
+
+def test_AC_009_what_a_lite_project_does_not_have_is_named_with_standard_and_regulated(tmp_path):
+    lite = lite_commands(tmp_path)
+    assert {"check", "doctor", "gate", "report", "changeset", "work", "team"} <= lite and not {"impact", "map", "product"} & lite, sorted(lite)
+    skills = {skill for skill, part in kit_skills().items() if part in LITE} | SPEC_KITS_OWN | repository_skills()
+    needs, missing = 0, []
+    for unit in units(read("README.md")):
+        beyond = ([s for s in SKILL.findall(unit) if s not in skills]
+                  + [c for c in re.findall(r"`agentic\.py ([a-z][a-z-]*)", unit) if c not in lite])
+        if beyond:
+            needs += 1
+            if BOTH not in unit:
+                missing.append((beyond, unit))
+    assert not missing, missing
+    assert needs >= 5, needs   # the paths do name what only Standard and Regulated have
+
+
+def test_AC_009_the_rule_of_profiles_reads_a_step_whole_and_other_prose_by_its_sentences():
+    page = ("Intro. At Standard and Regulated, `/a-b` does one thing. `/c-d` does another.\n\n"
+            "```bash\nagentic.py impact\n```\n\n| `/e-f` | cell |\n\n"
+            "1. At Standard and Regulated, see it. Then run `agentic.py impact --spec <spec>`.\n2. Run `agentic.py check`.\n")
+    assert units(page) == ["Intro.", "At Standard and Regulated, `/a-b` does one thing.", "`/c-d` does another.",
+                           "1. At Standard and Regulated, see it. Then run `agentic.py impact --spec <spec>`.", "2. Run `agentic.py check`."]
+
+
+# ── RBR-10: where each tool finds the skills, and the one name with dots ──
+
+def test_AC_010_the_readme_says_where_each_tool_finds_the_skills_and_writes_none_with_dots_but_one():
+    readme = read("README.md")
+    setup = flat(section(readme, "Put it on your project"))
+    assert ("First set the project up for your coding agent: `specify init --integration claude` for Claude Code, "
+            "or `--integration copilot` for GitHub Copilot.") in setup
+    assert "specify init my-project --integration claude    # or copilot" in read("docs/install.md")
+    agents = flat(section(readme, "With Claude Code or GitHub Copilot"))
+    for words in ("the install puts the skills in `.claude/skills/` for Claude Code and in `.github/skills/` for GitHub Copilot, "
+                  "under the same names.",
+                  "Documents write a command with dots, as `/speckit.agentic.guide`: that is the skill `/speckit-agentic-guide`.",
+                  "Neither tool has yet run the kit's commands in a project, loaded the agent files or run the path guard."):
+        assert words in agents, words
+    assert re.findall(r"`/speckit\.[^`]*`", readme) == ["`/speckit.agentic.guide`"], "the README names no other command with dots"
+    guide = flat(read("docs/guide/coding-agents.md"))
+    assert "`.claude/skills/` for Claude Code, `.github/skills/` for GitHub Copilot" in guide
+    assert "`/speckit.agentic.guide` is the skill `speckit-agentic-guide`" in guide
+
+
+# ── RBR-11: the same skills for both tools, from a real install ──
+
+@pytest.fixture(scope="module")
+def lite_projects(tmp_path_factory):
+    """One project set up for Claude Code and one for GitHub Copilot, each with the Lite profile, by the kit's install script."""
+    if shutil.which("specify") is None:
+        pytest.skip("Spec Kit's `specify` program is not installed, so no project can be set up")
+    from test_install_walk import installers, run, said
+    found = installers()
+    if not found:
+        pytest.skip("no shell here runs the kit's install script")
+    _, before, after = found[0]
+    base = tmp_path_factory.mktemp("both-tools")
+    made = {}
+    for integration in ("claude", "copilot"):
+        done = run(["specify", "init", f"shop-{integration}", "--integration", integration, "--non-interactive", "--ignore-agent-tools"], base)
+        assert done.returncode == 0, said(done)
+        made[integration] = base / f"shop-{integration}"
+        done = run([*before, made[integration], *after], base)
+        assert done.returncode == 0, said(done)
+    return made
+
+
+def skills_in(folder: Path) -> set[str]:
+    return {p.parent.name for p in folder.glob("*/SKILL.md")}
+
+
+def test_AC_011_the_install_gives_both_tools_the_same_skills_by_the_same_names(lite_projects):
+    claude = skills_in(lite_projects["claude"] / ".claude" / "skills")
+    copilot = skills_in(lite_projects["copilot"] / ".github" / "skills")
+    kit = {name for name in claude if name.startswith("speckit-agentic")}
+    assert kit == {name for name in copilot if name.startswith("speckit-agentic")}, sorted(claude ^ copilot)
+    assert kit == {skill for skill, part in kit_skills().items() if part in LITE}, "what the README's rule takes a Lite project to have"
+    assert SPEC_KITS_OWN <= claude and SPEC_KITS_OWN <= copilot, sorted(SPEC_KITS_OWN - (claude & copilot))
+
+
+def test_AC_011_each_skill_the_readme_names_for_a_lite_project_is_one_it_has(lite_projects):
+    claude = skills_in(lite_projects["claude"] / ".claude" / "skills")
+    named = {skill for unit in units(read("README.md")) if BOTH not in unit for skill in SKILL.findall(unit)} - repository_skills()
+    assert len(named) >= 8 and named <= claude, sorted(named - claude)
